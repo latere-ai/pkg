@@ -20,10 +20,9 @@ type lenient[T any] struct{ v T }
 
 func (l *lenient[T]) UnmarshalJSON(b []byte) error {
 	var v T
-	if err := json.Unmarshal(b, &v, wirejson.In); err != nil {
-		return nil // another shape, which holds nothing to read
+	if json.Unmarshal(b, &v, wirejson.In) == nil {
+		l.v = v
 	}
-	l.v = v
 	return nil
 }
 

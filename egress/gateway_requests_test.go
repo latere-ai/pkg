@@ -6,6 +6,7 @@ package egress
 import (
 	"bufio"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -232,7 +233,7 @@ func TestRequestBodyFinish(t *testing.T) {
 	if broken.finish(time.Minute) {
 		t.Error("a body that broke off was taken for one that ended")
 	}
-	if err := broken.Close(); err != io.ErrUnexpectedEOF {
+	if err := broken.Close(); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("a second Close = %v, want the first one's answer", err)
 	}
 }

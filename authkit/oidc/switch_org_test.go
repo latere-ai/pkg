@@ -147,7 +147,7 @@ func TestSwitchOrgSaysWhatAFailureMeans(t *testing.T) {
 				t.Fatalf("SwitchOrg = %v %v, want an error alone", next, err)
 			}
 			for _, sentinel := range []error{ErrSwitchOrgRefused, ErrSessionExpired} {
-				if got, want := errors.Is(err, sentinel), sentinel == tc.sentinel; got != want {
+				if got, want := errors.Is(err, sentinel), errors.Is(tc.sentinel, sentinel); got != want {
 					t.Errorf("errors.Is(%q, %q) = %v, want %v", err, sentinel, got, want)
 				}
 			}

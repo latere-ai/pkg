@@ -115,7 +115,7 @@ func (p *parts) merge(w Wire, data []byte) {
 	if env.Response != nil && env.Response.Usage != nil {
 		p.mergeUsage(w, env.Response.Usage)
 	}
-	p.delivered += env.wireOutput.len(w)
+	p.delivered += env.len(w)
 }
 
 func set(dst **int64, src *int64) {
