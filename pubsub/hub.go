@@ -4,6 +4,7 @@
 package pubsub
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -23,8 +24,8 @@ type Sequenced[T any] struct {
 }
 
 // Hub is a fan-out pub/sub hub. Published values are sent to all active
-// subscribers. A bounded replay buffer allows reconnecting clients to catch up
-// on missed events via [Since].
+// subscribers, which share the value and must not change it. A bounded replay
+// buffer allows reconnecting clients to catch up on missed events via [Since].
 type Hub[T any] struct {
 	deltaSeq atomic.Int64 // monotonically increasing sequence counter
 
@@ -40,14 +41,6 @@ type Hub[T any] struct {
 	subscribers map[int]chan Sequenced[T]
 	nextSubID   int
 	channelSize int
-
-	// Wake subscribers: lightweight capacity-1 channels that coalesce bursts
-	// into a single signal, useful for polling-style consumers.
-	wakeSubMu       sync.Mutex
-	wakeSubscribers map[int]chan struct{}
-	nextWakeSubID   int
-
-	clone func(T) T // optional deep-copy function for value isolation
 }
 
 // Option configures a [Hub].
@@ -58,33 +51,17 @@ func WithReplayCapacity[T any](n int) Option[T] {
 	return func(h *Hub[T]) { h.replayCap = n }
 }
 
-// WithClone sets a function to deep-copy values before sending to subscribers
-// and before storing in the replay buffer. If nil (default), values are shared.
-func WithClone[T any](fn func(T) T) Option[T] {
-	return func(h *Hub[T]) { h.clone = fn }
-}
-
 // NewHub creates a Hub with the given options.
 func NewHub[T any](opts ...Option[T]) *Hub[T] {
 	h := &Hub[T]{
-		replayCap:       DefaultReplayCapacity,
-		channelSize:     DefaultChannelSize,
-		subscribers:     make(map[int]chan Sequenced[T]),
-		wakeSubscribers: make(map[int]chan struct{}),
+		replayCap:   DefaultReplayCapacity,
+		channelSize: DefaultChannelSize,
+		subscribers: make(map[int]chan Sequenced[T]),
 	}
 	for _, opt := range opts {
 		opt(h)
 	}
 	return h
-}
-
-// cloneValue returns a deep copy of v if a clone function was configured,
-// otherwise returns v as-is (shared reference).
-func (h *Hub[T]) cloneValue(v T) T {
-	if h.clone != nil {
-		return h.clone(v)
-	}
-	return v
 }
 
 // Publish assigns a monotonic sequence number to value, appends it to the
@@ -98,10 +75,8 @@ func (h *Hub[T]) Publish(value T) {
 	defer h.replayMu.Unlock()
 	seq := h.deltaSeq.Load() + 1
 
-	// Append to bounded replay buffer. Clone directly from value: each consumer
-	// (the ring entry below and every subscriber) gets its own clone, so there
-	// is no need for an intermediate clone-of-value to re-clone from.
-	h.replayBuf = append(h.replayBuf, Sequenced[T]{Seq: seq, Value: h.cloneValue(value)})
+	// Append to the bounded replay buffer.
+	h.replayBuf = append(h.replayBuf, Sequenced[T]{Seq: seq, Value: value})
 	if len(h.replayBuf) > h.replayCap {
 		h.replayBuf = h.replayBuf[len(h.replayBuf)-h.replayCap:]
 	}
@@ -113,7 +88,7 @@ func (h *Hub[T]) Publish(value T) {
 	h.subMu.Lock()
 	for id, ch := range h.subscribers {
 		select {
-		case ch <- Sequenced[T]{Seq: seq, Value: h.cloneValue(value)}:
+		case ch <- Sequenced[T]{Seq: seq, Value: value}:
 		default:
 			close(ch)
 			overflowed = append(overflowed, id)
@@ -128,18 +103,6 @@ func (h *Hub[T]) Publish(value T) {
 
 	// Expose the cursor only after the value is retained and delivered.
 	h.deltaSeq.Store(seq)
-
-	// Fan out wake signal. Non-blocking send into capacity-1 channels
-	// naturally coalesces burst notifications: if a signal is already
-	// pending the new one is dropped, which is the desired behavior.
-	h.wakeSubMu.Lock()
-	for _, ch := range h.wakeSubscribers {
-		select {
-		case ch <- struct{}{}:
-		default:
-		}
-	}
-	h.wakeSubMu.Unlock()
 }
 
 // Subscribe registers a channel that receives a [Sequenced] value on each
@@ -151,18 +114,6 @@ func (h *Hub[T]) Subscribe() (int, <-chan Sequenced[T]) {
 	h.nextSubID++
 	ch := make(chan Sequenced[T], h.channelSize)
 	h.subscribers[id] = ch
-	return id, ch
-}
-
-// SubscribeWake registers a lightweight capacity-1 wake channel that coalesces
-// burst notifications. The caller must call [UnsubscribeWake] when done.
-func (h *Hub[T]) SubscribeWake() (int, <-chan struct{}) {
-	h.wakeSubMu.Lock()
-	defer h.wakeSubMu.Unlock()
-	id := h.nextWakeSubID
-	h.nextWakeSubID++
-	ch := make(chan struct{}, 1)
-	h.wakeSubscribers[id] = ch
 	return id, ch
 }
 
@@ -183,27 +134,6 @@ func (h *Hub[T]) Unsubscribe(id int) {
 			}
 		}
 	}
-}
-
-// UnsubscribeWake removes a wake subscriber and drains any buffered signal.
-func (h *Hub[T]) UnsubscribeWake(id int) {
-	h.wakeSubMu.Lock()
-	ch, ok := h.wakeSubscribers[id]
-	delete(h.wakeSubscribers, id)
-	h.wakeSubMu.Unlock()
-	if ok {
-		select {
-		case <-ch:
-		default:
-		}
-	}
-}
-
-// SubscriberCount returns the number of active subscribers.
-func (h *Hub[T]) SubscriberCount() int {
-	h.subMu.Lock()
-	defer h.subMu.Unlock()
-	return len(h.subscribers)
 }
 
 // LatestSeq returns the most recent sequence number (0 if nothing published).
@@ -244,10 +174,5 @@ func (h *Hub[T]) Since(seq int64) ([]Sequenced[T], bool) {
 		return nil, false
 	}
 
-	result := make([]Sequenced[T], len(h.replayBuf)-lo)
-	for i := range result {
-		src := h.replayBuf[lo+i]
-		result[i] = Sequenced[T]{Seq: src.Seq, Value: h.cloneValue(src.Value)}
-	}
-	return result, false
+	return slices.Clone(h.replayBuf[lo:]), false
 }

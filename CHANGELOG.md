@@ -57,6 +57,14 @@ under **Removed** or **Changed** with what to do about it.
   `ndjson`, `pagination`, `routine`, `syncmap`, `trackedwg`, `tree`,
   `watcher` and `wait/waittest`. A module that uses one stays on v0.117.0 or
   copies it.
+- **Parts of other packages that nothing uses:**
+  `circuitbreaker.BackoffBreaker` with `NewBackoff` and `BackoffConfig`;
+  `cmdexec.Tx`, `NewTx`, `TxError` and `StepError`; `envutil.Int`, `IntMin`
+  and `Duration`; `pubsub.WithClone` and the hub's `SubscribeWake`,
+  `UnsubscribeWake` and `SubscriberCount`; `oidc.LoadConfigWithPrefix` and
+  `oidc.Client.GetSessionByName`, which served a move of variable and cookie
+  names; and `bridge.CountTokens`, for which `CountTokensFor` with the body's
+  dialect stands in.
 
 ### Fixed
 

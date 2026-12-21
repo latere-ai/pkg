@@ -126,10 +126,10 @@ Smaller pieces with no product knowledge in them.
 | [`batch`](batch/) | A non-blocking batching pump: producers add without blocking, and one goroutine flushes by size or interval and drains on shutdown |
 | [`bearer`](bearer/) | Reads the token from `Authorization: Bearer` with a case-insensitive scheme, and compares tokens in constant time |
 | [`cache`](cache/) | Generic TTL cache with an optional LRU cap over every entry and an injectable clock |
-| [`circuitbreaker`](circuitbreaker/) | Two breakers: a lock-free closed, open, and half-open breaker for hot paths, and a mutex-based breaker with exponential backoff |
+| [`circuitbreaker`](circuitbreaker/) | A lock-free closed, open, and half-open circuit breaker for hot paths |
 | [`clientip`](clientip/) | The caller's address behind reverse proxies: the rightmost X-Forwarded-For entry that is not a trusted proxy, IPv4-mapped addresses unmapped, and the peer when the connection is not from a trusted proxy |
-| [`cmdexec`](cmdexec/) | Fluent subprocess builder, and a sequencer that rolls back completed steps when a later one fails |
-| [`envutil`](envutil/) | Typed environment reads with defaults: integers, bounded integers, durations, and the conventional boolean spellings |
+| [`cmdexec`](cmdexec/) | Fluent subprocess builder |
+| [`envutil`](envutil/) | The conventional boolean spellings of an environment variable |
 | [`errwriter`](errwriter/) | A writer that remembers the first error, so a run of writes is checked once |
 | [`hostmatch`](hostmatch/) | One host allow-list rule: exact names and `*.` wildcards that match any subdomain depth but never the apex |
 | [`httpjson`](httpjson/) | Strict JSON request decoding (unknown fields and trailing content rejected), response writing, and the `{"error": {code, message, details}}` envelope |

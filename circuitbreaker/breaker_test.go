@@ -144,79 +144,6 @@ func TestBreaker_ConcurrentSafe(_ *testing.T) {
 	_ = b.Failures()
 }
 
-// TestBackoffBreaker_ClosedByDefault verifies a new BackoffBreaker starts healthy
-// with zero failures and no retry-at time.
-func TestBackoffBreaker_ClosedByDefault(t *testing.T) {
-	b := NewBackoff(BackoffConfig{})
-	if b.IsOpen() {
-		t.Fatal("expected IsOpen() == false for a fresh breaker")
-	}
-	if b.Failures() != 0 {
-		t.Fatalf("expected 0 failures, got %d", b.Failures())
-	}
-	if _, ok := b.RetryAt(); ok {
-		t.Fatal("RetryAt should return false when closed")
-	}
-}
-
-// TestBackoffBreaker_ExponentialBackoff verifies that each consecutive failure
-// doubles the backoff delay (baseDelay * 2^(n-1)).
-func TestBackoffBreaker_ExponentialBackoff(t *testing.T) {
-	now := time.Now()
-	b := NewBackoff(BackoffConfig{
-		BaseDelay: 10 * time.Millisecond,
-		MaxDelay:  100 * time.Millisecond,
-		Now:       func() time.Time { return now },
-	})
-
-	// First failure: 10ms * 2^0 = 10ms
-	n := b.RecordFailure()
-	if n != 1 {
-		t.Fatalf("expected failure count 1, got %d", n)
-	}
-	retryAt, ok := b.RetryAt()
-	if !ok {
-		t.Fatal("expected open after first failure")
-	}
-	if want := now.Add(10 * time.Millisecond); retryAt != want {
-		t.Fatalf("retryAt = %v, want %v", retryAt, want)
-	}
-
-	// Second failure: 10ms * 2^1 = 20ms
-	b.RecordFailure()
-	retryAt, _ = b.RetryAt()
-	if want := now.Add(20 * time.Millisecond); retryAt != want {
-		t.Fatalf("retryAt = %v, want %v", retryAt, want)
-	}
-
-	// Third failure: 10ms * 2^2 = 40ms
-	b.RecordFailure()
-	retryAt, _ = b.RetryAt()
-	if want := now.Add(40 * time.Millisecond); retryAt != want {
-		t.Fatalf("retryAt = %v, want %v", retryAt, want)
-	}
-}
-
-// TestBackoffBreaker_MaxDelayCap verifies that the backoff delay never exceeds MaxDelay
-// regardless of how many failures accumulate.
-func TestBackoffBreaker_MaxDelayCap(t *testing.T) {
-	now := time.Now()
-	b := NewBackoff(BackoffConfig{
-		BaseDelay: 10 * time.Millisecond,
-		MaxDelay:  50 * time.Millisecond,
-		Now:       func() time.Time { return now },
-	})
-
-	// Cause many failures to exceed max delay.
-	for range 10 {
-		b.RecordFailure()
-	}
-	retryAt, _ := b.RetryAt()
-	if want := now.Add(50 * time.Millisecond); retryAt != want {
-		t.Fatalf("retryAt = %v, want capped at %v", retryAt, want)
-	}
-}
-
 // TestState_String verifies the String representation for all three valid states
 // and the fallback for invalid state values.
 func TestState_String(t *testing.T) {
@@ -396,55 +323,6 @@ func TestBreaker_AllowDefaultCase(t *testing.T) {
 
 	if b.Allow() {
 		t.Fatal("Allow() should return false for unknown state")
-	}
-}
-
-// TestBackoffBreaker_OverflowCapsAtMaxDelay verifies that the backoff delay is
-// capped at MaxDelay even when the failure count is high enough to cause integer
-// overflow in the bit-shift (failures >= 64 on 64-bit platforms).
-func TestBackoffBreaker_OverflowCapsAtMaxDelay(t *testing.T) {
-	now := time.Now()
-	maxDelay := 50 * time.Millisecond
-	b := NewBackoff(BackoffConfig{
-		BaseDelay: 10 * time.Millisecond,
-		MaxDelay:  maxDelay,
-		Now:       func() time.Time { return now },
-	})
-
-	// Simulate 100 consecutive failures (well past the 64-bit overflow threshold).
-	for range 100 {
-		b.RecordFailure()
-	}
-
-	// The breaker must still be open with backoff capped at maxDelay.
-	if !b.IsOpen() {
-		t.Fatal("breaker should be open after 100 failures")
-	}
-	retryAt, ok := b.RetryAt()
-	if !ok {
-		t.Fatal("RetryAt should return true when breaker is open")
-	}
-	if want := now.Add(maxDelay); retryAt != want {
-		t.Fatalf("retryAt = %v, want capped at %v (delta = %v)", retryAt, want, retryAt.Sub(want))
-	}
-}
-
-// TestBackoffBreaker_RecordSuccessResets verifies that RecordSuccess clears the
-// failure count and closes the breaker.
-func TestBackoffBreaker_RecordSuccessResets(t *testing.T) {
-	b := NewBackoff(BackoffConfig{BaseDelay: time.Second})
-	b.RecordFailure()
-	b.RecordFailure()
-	if b.Failures() != 2 {
-		t.Fatalf("expected 2 failures, got %d", b.Failures())
-	}
-
-	b.RecordSuccess()
-	if b.Failures() != 0 {
-		t.Fatalf("expected 0 failures after success, got %d", b.Failures())
-	}
-	if b.IsOpen() {
-		t.Fatal("breaker should be closed after success")
 	}
 }
 

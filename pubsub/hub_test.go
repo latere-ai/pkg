@@ -4,6 +4,7 @@
 package pubsub
 
 import (
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -28,34 +29,6 @@ func TestHub_PublishSubscribe(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for message")
-	}
-}
-
-// TestHub_WakeCoalescing verifies that rapid publishes coalesce into a bounded
-// number of wake signals (capacity-1 channel absorbs bursts).
-func TestHub_WakeCoalescing(t *testing.T) {
-	h := NewHub[int]()
-	id, ch := h.SubscribeWake()
-	defer h.UnsubscribeWake(id)
-
-	// Publish multiple times rapidly.
-	for i := range 10 {
-		h.Publish(i)
-	}
-
-	// Drain the wake channel — should have at most 1 signal pending.
-	count := 0
-	for {
-		select {
-		case <-ch:
-			count++
-		default:
-			goto done
-		}
-	}
-done:
-	if count < 1 || count > 10 {
-		t.Fatalf("expected 1-10 wake signals, got %d", count)
 	}
 }
 
@@ -101,8 +74,8 @@ func TestHub_UnsubscribeDrains(t *testing.T) {
 	// Unsubscribe should drain without blocking.
 	h.Unsubscribe(id)
 
-	if h.SubscriberCount() != 0 {
-		t.Fatal("expected 0 subscribers after unsubscribe")
+	if n := len(h.subscribers); n != 0 {
+		t.Fatalf("expected 0 subscribers after unsubscribe, got %d", n)
 	}
 }
 
@@ -184,58 +157,8 @@ func TestHub_LatestSeq(t *testing.T) {
 	}
 }
 
-// TestHub_WithClone verifies that the clone function isolates subscribers from
-// mutations to the original published value.
-func TestHub_WithClone(t *testing.T) {
-	type val struct{ N int }
-	h := NewHub[*val](WithClone[*val](func(v *val) *val {
-		if v == nil {
-			return nil
-		}
-		cp := *v
-		return &cp
-	}))
-
-	id, ch := h.Subscribe()
-	defer h.Unsubscribe(id)
-
-	original := &val{N: 1}
-	h.Publish(original)
-
-	msg := <-ch
-	// Mutating the original should not affect the received value.
-	original.N = 999
-	if msg.Value.N != 1 {
-		t.Fatalf("expected clone isolation, got N=%d", msg.Value.N)
-	}
-}
-
-// TestHub_PublishClonesOncePerConsumer verifies that Publish performs exactly
-// one clone per consumer: one for the replay ring plus one per subscriber. The
-// previous code also cloned an intermediate value that nothing read, so each
-// subscriber received a clone-of-a-clone (2+N clones for N subscribers).
-func TestHub_PublishClonesOncePerConsumer(t *testing.T) {
-	var clones int
-	h := NewHub(WithClone(func(v int) int {
-		clones++
-		return v
-	}))
-
-	// Two subscribers → expect 1 (ring) + 2 (subscribers) = 3 clones per publish.
-	id1, _ := h.Subscribe()
-	defer h.Unsubscribe(id1)
-	id2, _ := h.Subscribe()
-	defer h.Unsubscribe(id2)
-
-	clones = 0
-	h.Publish(7)
-	if clones != 3 {
-		t.Fatalf("expected 3 clones (1 ring + 2 subscribers), got %d", clones)
-	}
-}
-
-// TestHub_ConcurrentSafe stress-tests that concurrent Publish, Subscribe,
-// SubscribeWake, and Since operations do not race (validated by -race detector).
+// TestHub_ConcurrentSafe stress-tests that concurrent Publish, Subscribe, and
+// Since operations do not race (validated by -race detector).
 func TestHub_ConcurrentSafe(_ *testing.T) {
 	h := NewHub[int]()
 	const n = 50
@@ -245,16 +168,13 @@ func TestHub_ConcurrentSafe(_ *testing.T) {
 	for i := range n {
 		go func() {
 			defer wg.Done()
-			switch i % 4 {
+			switch i % 3 {
 			case 0:
 				h.Publish(i)
 			case 1:
 				id, _ := h.Subscribe()
 				h.Unsubscribe(id)
 			case 2:
-				id, _ := h.SubscribeWake()
-				h.UnsubscribeWake(id)
-			case 3:
 				h.Since(int64(i))
 			}
 		}()
@@ -301,22 +221,22 @@ func TestHubConcurrentPublishOrder(t *testing.T) {
 }
 
 func TestHubLatestSeqExcludesUnpublishedValue(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	unblock := func() { once.Do(func() { close(release) }) }
-	defer unblock()
-	h := NewHub[int](WithClone[int](func(v int) int {
-		close(entered)
-		<-release
-		return v
-	}))
+	h := NewHub[int]()
+	h.subMu.Lock() // delivery waits
 	done := make(chan struct{})
 	go func() { defer close(done); h.Publish(1) }()
-	<-entered
-	if got := h.LatestSeq(); got != 0 {
-		t.Errorf("LatestSeq = %d before the value entered replay", got)
+	for h.replayMu.TryRLock() { // until Publish holds it
+		h.replayMu.RUnlock()
+		runtime.Gosched()
 	}
-	unblock()
+	for range 1000 {
+		if got := h.LatestSeq(); got != 0 {
+			t.Errorf("LatestSeq = %d before the value was delivered", got)
+			break
+		}
+		runtime.Gosched()
+	}
+	h.subMu.Unlock()
 	<-done
 	if got := h.LatestSeq(); got != 1 {
 		t.Fatalf("LatestSeq after publication = %d", got)

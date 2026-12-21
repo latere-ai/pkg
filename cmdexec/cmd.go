@@ -16,11 +16,8 @@ type Cmd struct {
 	// ctx bounds the command. The constructors fill it with
 	// context.Background(), so building a command never has to invent one and
 	// there is a single spawn path for cancellable and uncancellable commands
-	// alike. ctxSet records whether a caller supplied it, which is what [Tx]
-	// uses to tell a step that brought its own deadline from one that should
-	// inherit the transaction's.
-	ctx    context.Context
-	ctxSet bool
+	// alike.
+	ctx context.Context
 }
 
 // New creates a Cmd for the given binary and arguments. Without a following
@@ -41,7 +38,6 @@ func Git(dir string, args ...string) *Cmd {
 func (c *Cmd) WithContext(ctx context.Context) *Cmd {
 	cp := *c
 	cp.ctx = ctx
-	cp.ctxSet = true
 	return &cp
 }
 

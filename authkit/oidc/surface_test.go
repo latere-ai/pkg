@@ -50,8 +50,7 @@ var providerSurface = []string{
 // by "the session handlers", named here rather than left to a reader to
 // guess:
 //
-//   - the client and its configuration — Client, New, Config, LoadConfig,
-//     LoadConfigWithPrefix;
+//   - the client and its configuration — Client, New, Config, LoadConfig;
 //   - the session itself — Session, SessionFromToken, ErrSessionExpired,
 //     SessionCookieName, SessionMaxAge, ClearSession, and
 //     ErrSwitchOrgRefused, the refusal of Client.SwitchOrg, which moves a
@@ -83,7 +82,6 @@ var sessionHandlers = []string{
 	"func GenerateVerifier",
 	"func Initials",
 	"func LoadConfig",
-	"func LoadConfigWithPrefix",
 	"func New",
 	"func NewSessionAuthenticator",
 	"func SessionFromToken",

@@ -74,11 +74,11 @@
 // ModelList and ModelEntry render a wire's model list and one entry,
 // with the window, the output limit, the input modalities, and the
 // prices a Model carries in the members that wire names them by;
-// CountTokens estimates a request's input tokens for a wire whose
+// CountTokensFor estimates a request's input tokens for a wire whose
 // upstream cannot count, and CountBody renders the answer:
 //
 //	list := bridge.ModelList(bridge.WireAnthropic, []bridge.Model{{Name: "my-model"}})
-//	n, estimated, err := bridge.CountTokens(bridge.WireAnthropic, body)
+//	n, estimated, err := bridge.CountTokensFor(ir.DialectAnthropicMessages, body)
 //	answer := bridge.CountBody(bridge.WireAnthropic, n)
 //
 // # Usage
