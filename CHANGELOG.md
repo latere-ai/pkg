@@ -39,6 +39,8 @@ under **Removed** or **Changed** with what to do about it.
 - **The usage of a Responses API answer is read**, whole and streamed. The
   bridge knew only the member names of Chat Completions, so `UsageOf` and
   `UsageScanner` reported none.
+- **`bridge.SetModel` and `SetModelInFrame` write the model into the frames of
+  a Responses API stream**, where it sits inside `response`.
 
 ## v0.117.0 - 2026-11-16
 

@@ -226,18 +226,21 @@ func insertMember(b []byte, objStart int, key string, value []byte) []byte {
 	return splice(b, i, i, m)
 }
 
-// SetModel replaces the value of the top-level model member, or of
-// message.model when the top level has none, with name, and returns
-// body unchanged when neither is present, the member is not a string,
-// or the body cannot be read.
+// SetModel replaces the value of the top-level model member with name, or,
+// when the top level has none, of message.model, where an Anthropic
+// message_start has it, or of response.model, where the frames of a
+// Responses API stream have it. It returns body unchanged when none is
+// present, the member is not a string, or the body cannot be read.
 func SetModel(body []byte, name string) []byte {
 	repl := []byte(quote(name))
 	if s, ok, err := member(body, 0, "model"); err == nil && ok && body[s.start] == '"' {
 		return splice(body, s.start, s.end, repl)
 	}
-	if m, ok, err := member(body, 0, "message"); err == nil && ok {
-		if s, ok, err := member(body, m.start, "model"); err == nil && ok && body[s.start] == '"' {
-			return splice(body, s.start, s.end, repl)
+	for _, holder := range []string{"message", "response"} {
+		if m, ok, err := member(body, 0, holder); err == nil && ok {
+			if s, ok, err := member(body, m.start, "model"); err == nil && ok && body[s.start] == '"' {
+				return splice(body, s.start, s.end, repl)
+			}
 		}
 	}
 	return body
