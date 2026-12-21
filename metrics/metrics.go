@@ -328,7 +328,7 @@ func (h *Histogram) writeTo(w io.Writer) {
 		cell := snapshot[k]
 		// Finite buckets.
 		for i, bound := range h.buckets {
-			leLabels := labelSetWithLE(cell.labels, formatFloat(bound))
+			leLabels := labelSetWithLE(cell.labels, formatMetricValue(bound))
 			writeMetricLine(w, h.name+"_bucket", leLabels, float64(cell.counts[i]))
 		}
 		// +Inf bucket.
@@ -409,12 +409,6 @@ func formatMetricValue(v float64) string {
 		return "NaN"
 	}
 	return fmt.Sprintf("%g", v)
-}
-
-// formatFloat formats a finite bucket boundary for the "le" label.
-// It delegates to formatMetricValue, which uses %g to avoid trailing zeros.
-func formatFloat(v float64) string {
-	return formatMetricValue(v)
 }
 
 // labelSetWithLE returns a shallow copy of labels with the "le" key added.

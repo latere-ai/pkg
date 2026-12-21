@@ -134,7 +134,7 @@ func New(apiKey, domain, region string, smtp *SMTPConfig, opts ...Option) (Sende
 		}, nil
 	}
 	if smtp != nil && smtp.Host != "" {
-		return newSMTPSender(smtp)
+		return newSMTPSender(smtp), nil
 	}
 	return &LogSender{}, nil
 }

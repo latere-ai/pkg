@@ -22,7 +22,7 @@ import (
 )
 
 func TestSMTP_Send_BadRecipient(t *testing.T) {
-	s, _ := newSMTPSender(&SMTPConfig{Host: "smtp.example.com", Port: "587", From: "noreply@example.com"})
+	s := newSMTPSender(&SMTPConfig{Host: "smtp.example.com", Port: "587", From: "noreply@example.com"})
 	if err := s.Send(context.Background(), Message{To: "not-an-email", Subject: "Your login code", HTML: "<p>123456</p>"}); err == nil {
 		t.Fatal("expected error for invalid recipient")
 	}
@@ -31,7 +31,7 @@ func TestSMTP_Send_BadRecipient(t *testing.T) {
 // A subject is a header, so a line break in one is refused before anything is
 // dialed — whatever the calling service put in it.
 func TestSMTP_Send_RejectsCRLFInSubject(t *testing.T) {
-	s, _ := newSMTPSender(&SMTPConfig{Host: "smtp.example.com", Port: "587", From: "noreply@example.com"})
+	s := newSMTPSender(&SMTPConfig{Host: "smtp.example.com", Port: "587", From: "noreply@example.com"})
 	err := s.Send(context.Background(), Message{To: "user@example.com", Subject: "Evil\r\nBcc: attacker@evil.com", HTML: "<p>b</p>"})
 	if err == nil || !strings.Contains(err.Error(), "line break") {
 		t.Errorf("expected CRLF rejection, got %v", err)
@@ -39,10 +39,7 @@ func TestSMTP_Send_RejectsCRLFInSubject(t *testing.T) {
 }
 
 func TestSMTP_PortDefault(t *testing.T) {
-	s, err := newSMTPSender(&SMTPConfig{Host: "smtp.example.com", From: "noreply@example.com"})
-	if err != nil {
-		t.Fatalf("newSMTPSender: %v", err)
-	}
+	s := newSMTPSender(&SMTPConfig{Host: "smtp.example.com", From: "noreply@example.com"})
 	if !strings.HasSuffix(s.addr, ":587") {
 		t.Errorf("default port not applied: %q", s.addr)
 	}
@@ -56,14 +53,14 @@ func TestSMTP_PortDefault(t *testing.T) {
 }
 
 func TestSMTP_ImplicitTLSPort(t *testing.T) {
-	s, _ := newSMTPSender(&SMTPConfig{Host: "smtp.example.com", Port: "465", From: "noreply@example.com"})
+	s := newSMTPSender(&SMTPConfig{Host: "smtp.example.com", Port: "465", From: "noreply@example.com"})
 	if !s.implicit {
 		t.Error("implicit should be true for port 465")
 	}
 }
 
 func TestSMTP_AuthSet(t *testing.T) {
-	s, _ := newSMTPSender(&SMTPConfig{
+	s := newSMTPSender(&SMTPConfig{
 		Host: "smtp.example.com", Port: "587",
 		Username: "u", Password: "p",
 		From: "noreply@example.com",
@@ -74,7 +71,7 @@ func TestSMTP_AuthSet(t *testing.T) {
 }
 
 func TestSMTP_SendDialFailure(t *testing.T) {
-	s, _ := newSMTPSender(&SMTPConfig{
+	s := newSMTPSender(&SMTPConfig{
 		Host: "127.0.0.1", Port: "1", // closed port
 		From: "noreply@example.com",
 	})
@@ -85,7 +82,7 @@ func TestSMTP_SendDialFailure(t *testing.T) {
 }
 
 func TestSMTP_ImplicitDialFailure(t *testing.T) {
-	s, _ := newSMTPSender(&SMTPConfig{
+	s := newSMTPSender(&SMTPConfig{
 		Host: "127.0.0.1", Port: "465",
 		From: "noreply@example.com",
 	})
@@ -281,7 +278,7 @@ func newTestSTARTTLSSender(t *testing.T, opts mockOpts, withAuth bool) (*smtpSen
 		cfg.Username = "u"
 		cfg.Password = "p"
 	}
-	s, _ := newSMTPSender(cfg)
+	s := newSMTPSender(cfg)
 	s.rootCAs = pool
 	return s, dataCh
 }
@@ -308,7 +305,7 @@ func newTestImplicitTLSSender(t *testing.T, opts mockOpts, withAuth bool) (*smtp
 		cfg.Username = "u"
 		cfg.Password = "p"
 	}
-	s, _ := newSMTPSender(cfg)
+	s := newSMTPSender(cfg)
 	s.implicit = true
 	s.rootCAs = pool
 	return s, dataCh
@@ -485,7 +482,7 @@ func TestSMTP_ImplicitTLS_NewClientFailure(t *testing.T) {
 	}()
 
 	host, port, _ := net.SplitHostPort(ln.Addr().String())
-	s, _ := newSMTPSender(&SMTPConfig{Host: host, Port: port, From: "noreply@example.com"})
+	s := newSMTPSender(&SMTPConfig{Host: host, Port: port, From: "noreply@example.com"})
 	s.implicit = true
 	s.rootCAs = pool
 	if err := s.sendImplicitTLS(t.Context(), "user@example.com", []byte("Subject: x\r\n\r\nb")); err == nil {

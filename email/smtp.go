@@ -32,7 +32,7 @@ type smtpSender struct {
 	rootCAs *x509.CertPool
 }
 
-func newSMTPSender(cfg *SMTPConfig) (*smtpSender, error) {
+func newSMTPSender(cfg *SMTPConfig) *smtpSender {
 	port := cfg.Port
 	if port == "" {
 		port = "587"
@@ -46,7 +46,7 @@ func newSMTPSender(cfg *SMTPConfig) (*smtpSender, error) {
 	if cfg.Username != "" {
 		s.auth = smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)
 	}
-	return s, nil
+	return s
 }
 
 // rejectCRLF returns an error if value contains CR or LF. Every string that
