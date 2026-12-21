@@ -48,6 +48,9 @@ under **Removed** or **Changed** with what to do about it.
   does on HTTP/2, and answers 431 above that.
 - **A response the upstream breaks off reaches an HTTP/2 workload as broken
   off** and not as a complete, shorter one. HTTP/1.1 already did this.
+- **A refreshed session holds the roles its new token names**, an empty list
+  included. `SessionFromRequest` kept the earlier roles of a person who has
+  none now.
 - **The usage of a Responses API answer is read**, whole and streamed. The
   bridge knew only the member names of Chat Completions, so `UsageOf` and
   `UsageScanner` reported none.

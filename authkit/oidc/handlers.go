@@ -525,7 +525,9 @@ func (c *Client) SessionFromRequest(w http.ResponseWriter, r *http.Request) (*Se
 	if refreshed.User.ClientID == "" {
 		refreshed.User.ClientID = sess.User.ClientID
 	}
-	if len(refreshed.User.Roles) == 0 {
+	// A token that names no roles has a roles claim that is empty, and that is
+	// the current answer. Only a token without the claim leaves the prior one.
+	if refreshed.User.Roles == nil {
 		refreshed.User.Roles = sess.User.Roles
 	}
 	// Profile fields aren't in the access token; keep the prior values rather

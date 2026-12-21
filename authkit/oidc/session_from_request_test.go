@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 )
@@ -101,6 +102,30 @@ func TestSessionFromRequestProactiveRefresh(t *testing.T) {
 	// The refreshed session must be written back.
 	if len(w.Result().Cookies()) != 1 {
 		t.Errorf("expected session cookie rewritten, got %d", len(w.Result().Cookies()))
+	}
+}
+
+// TestSessionFromRequestRefreshTakesTheRolesTheTokenNames: a token whose roles
+// claim is empty says that the person has none now, and one with other roles
+// replaces the ones the session held.
+func TestSessionFromRequestRefreshTakesTheRolesTheTokenNames(t *testing.T) {
+	for name, roles := range map[string][]string{"none": {}, "another": {"viewer"}} {
+		t.Run(name, func(t *testing.T) {
+			c := refreshClient(t, makeRichJWT(map[string]any{"sub": "u1", "roles": roles}))
+			r := seedCookie(t, c, &Session{
+				AccessToken:  "old-at",
+				RefreshToken: "rt-1",
+				Expiry:       time.Now().UTC().Add(-time.Minute), // expired → refresh
+				User:         User{Sub: "u1", Roles: []string{"admin"}},
+			})
+			got, err := c.SessionFromRequest(httptest.NewRecorder(), r)
+			if err != nil {
+				t.Fatalf("SessionFromRequest: %v", err)
+			}
+			if !slices.Equal(got.User.Roles, roles) {
+				t.Errorf("roles = %v, want %v", got.User.Roles, roles)
+			}
+		})
 	}
 }
 
