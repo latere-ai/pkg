@@ -90,16 +90,14 @@ under **Removed** or **Changed** with what to do about it.
 - **The egress gateway reads a principal's secrets for every request**, not
   once for a tunnel, so a secret that is deleted or replaced while a workload
   keeps a connection open is not sent again.
-- **An HTTP/1.1 connection through the egress gateway stays in step** when the
-  upstream answers before it has read the request's body: the next request is
-  read only after the rest of that body, or the connection is closed.
+- **The egress gateway reads the next request on an HTTP/1.1 connection only
+  after the whole body before it**, or closes the connection.
 - **The egress gateway bounds a request's headers on HTTP/1.1** at 1 MiB, as it
   does on HTTP/2, and answers 431 above that.
 - **A response the upstream breaks off reaches an HTTP/2 workload as broken
   off** and not as a complete, shorter one. HTTP/1.1 already did this.
 - **A refreshed session holds the roles its new token names**, an empty list
-  included. `SessionFromRequest` kept the earlier roles of a person who has
-  none now.
+  included.
 - **The usage of a Responses API answer is read**, whole and streamed. The
   bridge knew only the member names of Chat Completions, so `UsageOf` and
   `UsageScanner` reported none.
