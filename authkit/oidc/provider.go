@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"latere.ai/x/pkg/authkit"
-	"latere.ai/x/pkg/otel"
 
 	"golang.org/x/oauth2"
 
@@ -44,8 +43,8 @@ type ProviderConfig struct {
 	// Mapper overrides Provider with a custom claim mapper.
 	Mapper ClaimsMapper
 
-	// HTTPClient is used for discovery and JWKS fetches. Defaults to
-	// http.DefaultClient.
+	// HTTPClient is used for discovery and JWKS fetches. Defaults to an
+	// instrumented client with a 10-second timeout.
 	HTTPClient *http.Client
 }
 
@@ -78,7 +77,7 @@ func NewProvider(ctx context.Context, cfg ProviderConfig) (*Provider, error) {
 	}
 	hc := cfg.HTTPClient
 	if hc == nil {
-		hc = otel.HTTPClient()
+		hc = issuerClient()
 	}
 	doc, err := fetchDiscovery(ctx, hc, cfg.Issuer)
 	if err != nil {

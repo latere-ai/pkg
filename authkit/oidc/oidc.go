@@ -255,7 +255,7 @@ func New(cfg Config) *Client {
 				AuthStyle:     authStyle,
 			},
 			Scopes: scopes,
-		}, cfg.AuthURL, cfg.AuthURL+"/.well-known/jwks.json", otel.HTTPClient(), LatereMapper{}),
+		}, cfg.AuthURL, cfg.AuthURL+"/.well-known/jwks.json", issuerClient(), LatereMapper{}),
 	}
 
 	// Cookie key + startup log only matter for relying parties using
@@ -441,9 +441,21 @@ func (c *Client) RefreshTokenContext(ctx context.Context, refreshToken string) (
 	return c.provider.Refresh(ctx, refreshToken)
 }
 
+// issuerTimeout bounds one request to the issuer, for a caller whose context
+// has no deadline. It is a variable for the tests.
+var issuerTimeout = 10 * time.Second
+
+// issuerClient is the client this package reaches an issuer with when it was
+// not given one.
+func issuerClient() *http.Client {
+	hc := otel.HTTPClient()
+	hc.Timeout = issuerTimeout
+	return hc
+}
+
 // httpDo is a package-level variable for testability.
 var httpDo = func(req *http.Request) (*http.Response, error) {
-	return otel.HTTPClient().Do(req)
+	return issuerClient().Do(req)
 }
 
 // --- Cookie helpers ---

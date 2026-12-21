@@ -68,6 +68,12 @@ under **Removed** or **Changed** with what to do about it.
 - **A token signed with a new key is accepted while the key set is being
   fetched.** The check waits for the fetch that is running instead of answering
   with an unknown key.
+- **`oidc.ServiceTokenSource` bounds each caller's wait by its own context.**
+  Callers share one token request instead of queueing behind it, a request
+  that fails leaves the held token in use until it expires, and a cancelled
+  caller no longer fails the others.
+- **The requests `authkit/oidc` makes to an issuer end after 10 seconds** when
+  the caller's context has no deadline and it was not given an HTTP client.
 
 ## v0.117.0 - 2026-11-16
 

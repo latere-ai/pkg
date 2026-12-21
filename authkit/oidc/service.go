@@ -84,11 +84,19 @@ type ServiceTokenSource struct {
 	authURL, clientID, clientSecret, audience string
 	scopes                                    []string
 
-	mu     sync.Mutex
+	mu     sync.Mutex // guards token, expiry and call; never held across a mint
 	token  string
 	expiry time.Time
+	call   *serviceMint // the mint that is running, nil when none is
 	now    func() time.Time
 	mint   func(ctx context.Context) (string, time.Duration, error)
+}
+
+// serviceMint is one mint and everyone who waits for it. err is set before
+// done closes.
+type serviceMint struct {
+	done chan struct{}
+	err  error
 }
 
 // NewServiceTokenSource builds a source for one client and one audience.
@@ -101,20 +109,55 @@ func NewServiceTokenSource(authURL, clientID, clientSecret, audience string, sco
 }
 
 // Token returns the current service token, minting when none is held or
-// the held one is within the margin of expiry.
+// the held one is within the margin of expiry. Callers that need a mint at the
+// same time share one, and ctx bounds the caller's own wait for it and not the
+// mint. A mint that fails while the held token still has life in it answers
+// with that token.
 func (s *ServiceTokenSource) Token(ctx context.Context) (string, error) {
 	if s == nil {
 		return "", errors.New("oidc: service token source is nil")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.token != "" && s.now().Add(ServiceTokenLifetimeMargin).Before(s.expiry) {
+		defer s.mu.Unlock()
 		return s.token, nil
 	}
-	token, lifetime, err := s.mint(ctx)
-	if err != nil {
-		return "", err
+	call := s.call
+	if call == nil {
+		call = &serviceMint{done: make(chan struct{})}
+		s.call = call
+		go s.runMint(ctx, call)
 	}
-	s.token, s.expiry = token, s.now().Add(lifetime)
-	return token, nil
+	s.mu.Unlock()
+
+	select {
+	case <-call.done:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if call.err != nil && (s.token == "" || !s.now().Before(s.expiry)) {
+		return "", call.err
+	}
+	return s.token, nil
+}
+
+// runMint makes one token request and hands its outcome to everyone who waits.
+// It keeps the values of the context it was started with and not its
+// cancellation, since it serves more callers than that one.
+func (s *ServiceTokenSource) runMint(ctx context.Context, call *serviceMint) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), issuerTimeout)
+	defer cancel()
+	token, lifetime, err := s.mint(ctx)
+
+	s.mu.Lock()
+	if err == nil {
+		s.token, s.expiry = token, s.now().Add(lifetime)
+	}
+	call.err = err
+	s.call = nil
+	s.mu.Unlock()
+	close(call.done)
 }

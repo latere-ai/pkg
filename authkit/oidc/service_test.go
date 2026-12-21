@@ -11,7 +11,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"golang.org/x/oauth2"
 )
 
 // tokenEndpoint is an issuer's /token for the client_credentials grant: it
@@ -141,5 +144,105 @@ func TestServiceTokenSourceSurfacesTheIssuerAndNil(t *testing.T) {
 	src.mint = func(context.Context) (string, time.Duration, error) { return "", 0, errors.New("issuer down") }
 	if _, err := src.Token(context.Background()); err == nil || !strings.Contains(err.Error(), "issuer down") {
 		t.Fatalf("the issuer's error must reach the caller: %v", err)
+	}
+}
+
+// TestServiceTokenSourceWaitIsTheCallersOwn: callers share one mint, each
+// waits as long as its own context says, and the mint outlives the caller who
+// started it.
+func TestServiceTokenSourceWaitIsTheCallersOwn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := NewServiceTokenSource("stub", "c", "s", "", nil)
+		mints := 0
+		src.mint = func(ctx context.Context) (string, time.Duration, error) {
+			mints++
+			select {
+			case <-time.After(5 * time.Second):
+				return "minted", time.Hour, nil
+			case <-ctx.Done():
+				return "", 0, ctx.Err()
+			}
+		}
+		start := time.Now()
+		short, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		waited := make(chan error, 1)
+		go func() {
+			token, err := src.Token(t.Context())
+			if err == nil && token != "minted" {
+				err = errors.New("token = " + token)
+			}
+			waited <- err
+		}()
+		if _, err := src.Token(short); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != time.Second {
+			t.Errorf("a caller with a second to spare waited %v: %v", time.Since(start), err)
+		}
+		if err := <-waited; err != nil || time.Since(start) != 5*time.Second {
+			t.Errorf("the caller beside it waited %v: %v", time.Since(start), err)
+		}
+		if mints != 1 {
+			t.Errorf("two callers minted %d times", mints)
+		}
+	})
+}
+
+// TestServiceTokenSourceKeepsAHeldTokenThroughAFailedMint: inside the margin
+// the token is still good, so an issuer that is down does not take it away.
+func TestServiceTokenSourceKeepsAHeldTokenThroughAFailedMint(t *testing.T) {
+	src := NewServiceTokenSource("stub", "c", "s", "", nil)
+	now := time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC)
+	src.now = func() time.Time { return now }
+	src.mint = func(context.Context) (string, time.Duration, error) { return "held", 5 * time.Minute, nil }
+	if _, err := src.Token(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	src.mint = func(context.Context) (string, time.Duration, error) { return "", 0, errors.New("issuer down") }
+	now = now.Add(5*time.Minute - time.Second)
+	if token, err := src.Token(t.Context()); err != nil || token != "held" {
+		t.Errorf("a second before expiry: %q %v, want the held token", token, err)
+	}
+	now = now.Add(time.Second)
+	if token, err := src.Token(t.Context()); err == nil {
+		t.Errorf("an expired token was handed out: %q", token)
+	}
+}
+
+// TestIssuerRequestsEndWithoutADeadline: an issuer that accepts a request and
+// never answers does not hold a caller whose context has no deadline.
+func TestIssuerRequestsEndWithoutADeadline(t *testing.T) {
+	was := issuerTimeout
+	issuerTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { issuerTimeout = was })
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer srv.Close()
+	defer close(release)
+	c := New(Config{AuthURL: srv.URL, ClientID: "cid", ClientSecret: "sec"})
+	for name, call := range map[string]func() error{
+		"token endpoint": func() error {
+			_, _, err := ClientCredentials(context.Background(), srv.URL, "c", "s", "", nil)
+			return err
+		},
+		"discovery": func() error {
+			_, err := NewProvider(context.Background(), ProviderConfig{Issuer: srv.URL, ClientID: "c", RedirectURL: "https://rp.example/cb"})
+			return err
+		},
+		"key set": func() error {
+			_, err := c.provider.VerifyIDToken(context.Background(), (&oauth2.Token{}).WithExtra(map[string]any{
+				"id_token": makeRichJWT(map[string]any{"sub": "u1"}),
+			}), "")
+			return err
+		},
+	} {
+		done := make(chan error, 1)
+		go func() { done <- call() }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s: an issuer that never answered was taken for one that did", name)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s: the request has no end", name)
+		}
 	}
 }
