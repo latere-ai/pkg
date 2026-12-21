@@ -18,7 +18,8 @@ import (
 var (
 	// ErrNotFound is a 404: the key does not exist.
 	ErrNotFound = errors.New("s3: object not found")
-	// ErrPreconditionFailed is a 412: on CreateObject, the key existed.
+	// ErrPreconditionFailed is a 412: on CreateObject, the key existed,
+	// perhaps from an earlier try of the same call.
 	ErrPreconditionFailed = errors.New("s3: precondition failed")
 	// ErrNotModified is a 304 on a GetObject with If-None-Match.
 	ErrNotModified = errors.New("s3: not modified")

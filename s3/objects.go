@@ -69,6 +69,11 @@ func (c *Client) PutObject(ctx context.Context, key string, body Body) (string, 
 // object untouched. It is the one primitive that linearizes writers on
 // every provider; see the package documentation for why there is no
 // If-Match.
+//
+// The object that is present can be this call's own: a try whose answer
+// was lost may have been applied, and the next try then finds it. A
+// caller that acts on ErrPreconditionFailed reads the key back first and
+// takes its own content for a success.
 func (c *Client) CreateObject(ctx context.Context, key string, body Body) (string, error) {
 	resp, err := c.do(ctx, request{method: http.MethodPut, key: key, body: &body, headers: map[string]string{"If-None-Match": "*"}}, http.StatusOK)
 	if err != nil {
