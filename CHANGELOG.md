@@ -108,6 +108,8 @@ under **Removed** or **Changed** with what to do about it.
 - **`httpjson.Write` keeps the status of an answer with bytes that are not
   UTF-8.** The replacement character takes their place. Such an answer was a
   plain-text 500.
+- **Usage in the Responses API's shape counts cache writes** in
+  `input_tokens` and `total_tokens`, as the Chat Completions shape does.
 
 ## v0.117.0 - 2026-11-16
 

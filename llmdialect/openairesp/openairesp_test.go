@@ -238,6 +238,20 @@ func TestEncodeResponse(t *testing.T) {
 	}
 }
 
+// A backend that counts cache writes counts them apart from the input. This
+// wire has one input figure, which is all of the prompt.
+func TestEncodeResponseUsageCountsCacheWrites(t *testing.T) {
+	raw, err := NewFrontend().EncodeResponse(&ir.Response{ID: "x", StopReason: ir.StopEndTurn,
+		Usage: ir.Usage{InputTokens: 400, OutputTokens: 5, CacheReadInputTokens: i64(600), CacheWriteInputTokens: i64(9000)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := mustJSON(t, raw)["usage"].(map[string]any)
+	if usage["input_tokens"] != 10000.0 || usage["total_tokens"] != 10005.0 {
+		t.Fatalf("usage = %v, want 10000 input tokens and 10005 in all", usage)
+	}
+}
+
 func TestEncodeResponseIncomplete(t *testing.T) {
 	raw, err := NewFrontend().EncodeResponse(&ir.Response{
 		ID: "x", Blocks: []ir.Block{{Type: ir.BlockText, Text: "cut"}}, StopReason: ir.StopMaxTokens,
