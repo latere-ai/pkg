@@ -751,8 +751,9 @@ type EventDecoder struct {
 	openIndex int
 	openTool  int // upstream tool_calls index of the open tool block
 	calls     map[int]*toolCall
-	waiting   []int // upstream indexes of the calls that wait, in order
-	stop      ir.StopReason
+	waiting   []int         // upstream indexes of the calls that wait, in order
+	stop      ir.StopReason // "" until a chunk carried a finish reason
+	refused   bool          // a chunk carried refusal text
 	usage     *ir.Usage
 }
 
@@ -769,8 +770,12 @@ func (d *EventDecoder) Next() (ir.Event, error) {
 		}
 		frame, err := d.r.Next()
 		if errors.Is(err, io.EOF) {
-			// Upstream closed without [DONE] (some runtimes do); still
-			// emit a well-formed tail.
+			d.finished = true
+			if d.stop == "" {
+				return ir.Event{}, io.ErrUnexpectedEOF
+			}
+			// Some runtimes close without [DONE]. The answer said how it
+			// ended, so it is whole.
 			d.finish()
 			continue
 		}
@@ -801,6 +806,9 @@ func (d *EventDecoder) finish() {
 }
 
 func (d *EventDecoder) stopOrDefault() ir.StopReason {
+	if d.refused {
+		return ir.StopRefusal
+	}
 	if d.stop == "" {
 		return ir.StopEndTurn
 	}
@@ -815,6 +823,7 @@ func (d *EventDecoder) consume(data []byte) error {
 			Index int `json:"index"`
 			Delta struct {
 				Content          *string        `json:"content"`
+				Refusal          string         `json:"refusal"`
 				ReasoningContent string         `json:"reasoning_content"`
 				Reasoning        jsontext.Value `json:"reasoning"`
 				ToolCalls        []wireToolCall `json:"tool_calls"`
@@ -854,6 +863,11 @@ func (d *EventDecoder) consume(data []byte) error {
 			// stream stays translatable one event at a time.
 			d.pending = append(d.pending, ir.Event{Type: ir.EventTextDelta, Index: d.openIndex,
 				Delta: *c.Delta.Content, LogProbs: c.LogProbs.toIR()})
+		}
+		if c.Delta.Refusal != "" {
+			d.refused = true
+			d.ensureBlock(blockText, ir.Block{Type: ir.BlockText})
+			d.pending = append(d.pending, ir.Event{Type: ir.EventTextDelta, Index: d.openIndex, Delta: c.Delta.Refusal})
 		}
 		for _, tc := range c.Delta.ToolCalls {
 			d.consumeToolDelta(tc)

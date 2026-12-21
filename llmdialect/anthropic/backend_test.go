@@ -499,12 +499,15 @@ func TestBackendEventDecoderSequence(t *testing.T) {
 }
 
 func TestBackendEventDecoderEarlyCloseAndErrors(t *testing.T) {
-	// Early close still yields a well-formed tail.
-	events := drainBackend(t, anthropicSSE(
+	// A stream that closes before its message_stop broke off.
+	early := NewBackend(BackendOptions{}).NewEventDecoder(strings.NewReader(anthropicSSE(
 		[2]string{"message_start", `{"type":"message_start","message":{"id":"m","model":"c","usage":{"input_tokens":1}}}`},
-	))
-	if events[len(events)-1].Type != ir.EventMessageStop {
-		t.Fatalf("tail missing: %+v", events)
+	)))
+	if ev, err := early.Next(); err != nil || ev.Type != ir.EventMessageStart {
+		t.Fatalf("first event: %+v %v", ev, err)
+	}
+	if _, err := early.Next(); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("early close: err = %v, want io.ErrUnexpectedEOF", err)
 	}
 
 	dec := NewBackend(BackendOptions{}).NewEventDecoder(strings.NewReader(

@@ -699,12 +699,27 @@ func TestEventDecoderReasoningTransition(t *testing.T) {
 }
 
 func TestEventDecoderNoDoneMarker(t *testing.T) {
-	// Some runtimes close the stream without data: [DONE].
-	stream := chunk(`{"id":"c1","model":"m","choices":[{"index":0,"delta":{"content":"x"}}]}`)
-	events := drain(t, stream)
+	// Some runtimes close the stream without data: [DONE]. A finish reason
+	// says that the answer is whole.
+	text := chunk(`{"id":"c1","model":"m","choices":[{"index":0,"delta":{"content":"x"}}]}`)
+	events := drain(t, text+chunk(`{"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`))
 	last := events[len(events)-1]
-	if last.Type != ir.EventMessageStop {
-		t.Fatalf("stream must still end with message_stop, got %v", last.Type)
+	if last.Type != ir.EventMessageStop || events[len(events)-2].StopReason != ir.StopMaxTokens {
+		t.Fatalf("stream must still end with message_stop, got %+v", events)
+	}
+	// With neither, it broke off, and stays broken.
+	for _, stream := range []string{"", text} {
+		dec := NewBackend(BackendOptions{}).NewEventDecoder(strings.NewReader(stream))
+		var err error
+		for err == nil {
+			_, err = dec.Next()
+		}
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("%q: err = %v, want io.ErrUnexpectedEOF", stream, err)
+		}
+		if _, err := dec.Next(); !errors.Is(err, io.EOF) {
+			t.Fatalf("%q: after the error: %v, want io.EOF", stream, err)
+		}
 	}
 }
 

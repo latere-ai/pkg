@@ -212,8 +212,7 @@ func TestUsageCountsOpenRouterCacheWrites(t *testing.T) {
 }
 
 // delivery is one answer in one dialect, whole and streamed, that delivers
-// 4000 bytes of text, thinking, refusal and tool arguments and reports no
-// usage.
+// 4000 bytes of text, thinking and tool arguments and reports no usage.
 type delivery struct {
 	name   string
 	wire   Wire

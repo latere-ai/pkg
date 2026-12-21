@@ -411,7 +411,8 @@ type backendEventDecoder struct {
 	blocks   map[int]int // upstream content index to IR block index, for the blocks the IR carries
 }
 
-// Next returns the next IR event, or io.EOF after MessageStop.
+// Next returns the next IR event, or io.EOF after MessageStop. A stream
+// that ends without its message_stop is io.ErrUnexpectedEOF.
 func (d *backendEventDecoder) Next() (ir.Event, error) {
 	for {
 		if len(d.pending) > 0 {
@@ -424,9 +425,8 @@ func (d *backendEventDecoder) Next() (ir.Event, error) {
 		}
 		frame, err := d.r.Next()
 		if errors.Is(err, io.EOF) {
-			// Upstream closed early; still emit a well-formed tail.
-			d.finish()
-			continue
+			d.finished = true
+			return ir.Event{}, io.ErrUnexpectedEOF
 		}
 		if err != nil {
 			return ir.Event{}, err

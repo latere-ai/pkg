@@ -45,6 +45,11 @@ under **Removed** or **Changed** with what to do about it.
   through, and a value the API does not have leaves the effort to the model
   and is reported as a loss; all three were sent as `high`. Toward OpenAI,
   adaptive thinking without an effort sends no effort, where it sent `low`.
+- **A translated stream that ends early is an error.** The Anthropic decoder
+  answers `io.ErrUnexpectedEOF` without a `message_stop`, and the Chat
+  Completions decoder without a finish reason or `[DONE]`, as the Responses
+  and Lux decoders do. A runtime that closes without `[DONE]` is still read,
+  as long as it sent a finish reason.
 
 ### Fixed
 
@@ -89,6 +94,10 @@ under **Removed** or **Changed** with what to do about it.
 - **A streamed answer with redacted thinking reaches a Messages and a Responses
   API caller.** The Messages stream carries the block, the Responses stream
   leaves it out, as both do in an answer that is not streamed.
+- **A model's refusal reaches the caller of another dialect.** Its words are
+  delivered as text and the stop reason is `refusal`, from a Chat Completions
+  stream and from the Responses API whole and streamed, where a filtered
+  answer counts as one too. The answer used to look empty and complete.
 
 ## v0.117.0 - 2026-11-16
 

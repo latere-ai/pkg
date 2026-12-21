@@ -277,8 +277,8 @@ func TestStreamHooks(t *testing.T) {
 		t.Errorf("hooks %v", r.events)
 	}
 	// No event: no FirstByte, no Flush, nothing written. The stub
-	// backend's decoder ends at once; a codec's may synthesize events for
-	// an empty stream.
+	// backend's decoder ends at once; to a codec an empty stream is one
+	// that broke off.
 	empty := &recorder{}
 	none := New(frontendFor(ir.DialectAnthropicMessages), stubBackend{})
 	if usage, err := none.Stream(empty, strings.NewReader(""), StreamOptions{FirstByte: empty.firstByte, Flush: empty.flush}); err != nil || usage != (Usage{}) || len(empty.events) != 0 {
@@ -759,6 +759,93 @@ func TestStreamCarriesAnAnswerWithRedactedThinking(t *testing.T) {
 			if !strings.Contains(out, "the answer") || strings.Contains(out, "c2VhbGVk") != kept {
 				t.Errorf("%s, want the answer and the encrypted block %v:\n%s", from, kept, out)
 			}
+		}
+	}
+}
+
+// TestARefusalIsDeliveredAsOne: a model that declines says so in a member of
+// its own, and the caller gets its words and a stop reason that names it.
+func TestARefusalIsDeliveredAsOne(t *testing.T) {
+	const words = "I can't help with that."
+	cases := map[string]struct {
+		be           ir.Dialect
+		body, stream string
+		silent       bool // the filter said nothing
+	}{
+		"chat": {
+			be:   ir.DialectOpenAIChat,
+			body: `{"id":"c","model":"m","choices":[{"message":{"role":"assistant","content":null,"refusal":"` + words + `"},"finish_reason":"stop"}]}`,
+			stream: `data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":null,"refusal":"I can't help "}}]}` + "\n\n" +
+				`data: {"id":"c","choices":[{"index":0,"delta":{"refusal":"with that."}}]}` + "\n\n" +
+				`data: {"id":"c","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n" + "data: [DONE]\n\n",
+		},
+		"responses": {
+			be:   ir.DialectOpenAIResponses,
+			body: `{"id":"resp_r","model":"m","status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"` + words + `"}]}]}`,
+			stream: `data: {"type":"response.created","response":{"id":"resp_r","model":"m"}}` + "\n\n" +
+				`data: {"type":"response.output_item.added","item":{"type":"message"}}` + "\n\n" +
+				`data: {"type":"response.refusal.delta","delta":"I can't help "}` + "\n\n" +
+				`data: {"type":"response.refusal.delta","delta":"with that."}` + "\n\n" +
+				`data: {"type":"response.refusal.done","refusal":"` + words + `"}` + "\n\n" +
+				`data: {"type":"response.output_item.done","item":{"type":"message"}}` + "\n\n" +
+				`data: {"type":"response.completed","response":{"id":"resp_r","status":"completed"}}` + "\n\n",
+		},
+		"responses, content filter": {
+			be:   ir.DialectOpenAIResponses,
+			body: `{"id":"resp_r","model":"m","status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}`,
+			stream: `data: {"type":"response.created","response":{"id":"resp_r","model":"m"}}` + "\n\n" +
+				`data: {"type":"response.incomplete","response":{"id":"resp_r","status":"incomplete","incomplete_details":{"reason":"content_filter"}}}` + "\n\n",
+			silent: true,
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			b := open(t, ir.DialectAnthropicMessages, c.be)
+			out, _, _, err := b.Response([]byte(c.body), ResponseOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(out), `"stop_reason":"refusal"`) || strings.Contains(string(out), words) == c.silent {
+				t.Errorf("whole: %s", out)
+			}
+			var w bytes.Buffer
+			if _, err := b.Stream(&w, strings.NewReader(c.stream), StreamOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := w.String(); !strings.Contains(got, `"stop_reason":"refusal"`) ||
+				strings.Contains(got, `"text":"I can't help "`) == c.silent || strings.Contains(got, `"text":"with that."`) == c.silent {
+				t.Errorf("streamed:\n%s", got)
+			}
+		})
+	}
+}
+
+// TestAStreamThatEndedEarlyIsNotWhole: every backend's stream, cut after any
+// event but the ones that end the answer, is an error and not an answer.
+func TestAStreamThatEndedEarlyIsNotWhole(t *testing.T) {
+	for be, ends := range map[ir.Dialect]string{
+		ir.DialectAnthropicMessages: `"type":"message_stop"`,
+		ir.DialectOpenAIChat:        `"finish_reason":"`,
+		ir.DialectOpenAIResponses:   `"type":"response.completed"`,
+		ir.DialectLux:               `"type":"message_stop"`,
+	} {
+		b := open(t, ir.DialectAnthropicMessages, be)
+		stream := string(fixture(t, "fixtures/"+string(be)+".stream.sse"))
+		cut := 0
+		for i := 0; i <= len(stream); i++ {
+			if i > 0 && !strings.HasSuffix(stream[:i], "\n\n") {
+				continue
+			}
+			whole := strings.Contains(stream[:i], ends)
+			_, err := b.Stream(io.Discard, strings.NewReader(stream[:i]), StreamOptions{})
+			var e *Error
+			if whole != (err == nil) || !whole && (!errors.As(err, &e) || e.Code != StreamFailed) {
+				t.Errorf("%s: cut to %q: %v", be, stream[:i], err)
+			}
+			cut++
+		}
+		if cut < 3 {
+			t.Errorf("%s: the fixture has %d events", be, cut)
 		}
 	}
 }

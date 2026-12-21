@@ -430,7 +430,7 @@ func (*Backend) DecodeResponse(body []byte) (*ir.Response, error) {
 	}
 
 	resp := &ir.Response{ID: strings.TrimPrefix(wire.ID, "resp_"), Model: wire.Model}
-	sawTool := false
+	sawTool, refused := false, false
 	for _, rawItem := range wire.Output {
 		var item respOutputItem
 		if err := json.Unmarshal(rawItem, &item, wirejson.In); err != nil {
@@ -453,9 +453,11 @@ func (*Backend) DecodeResponse(body []byte) (*ir.Response, error) {
 				resp.Blocks = append(resp.Blocks, blk)
 			}
 		case "message":
-			for _, t := range decodeOutputText(item.Content) {
+			texts, refusal := decodeOutputText(item.Content)
+			for _, t := range texts {
 				resp.Blocks = append(resp.Blocks, ir.Block{Type: ir.BlockText, Text: t})
 			}
+			refused = refused || refusal
 			resp.LogProbs = append(resp.LogProbs, decodeOutputLogProbs(item.Content)...)
 		case "function_call":
 			sawTool = true
@@ -469,7 +471,7 @@ func (*Backend) DecodeResponse(body []byte) (*ir.Response, error) {
 		}
 	}
 
-	resp.StopReason = responseStop(wire.Status, incompleteReason(wire.IncompleteDetails), sawTool)
+	resp.StopReason = responseStop(wire.Status, incompleteReason(wire.IncompleteDetails), sawTool, refused)
 	if wire.Usage != nil {
 		resp.Usage = wire.Usage.toUsage()
 	}
@@ -485,14 +487,21 @@ func incompleteReason(d *struct {
 	return d.Reason
 }
 
-func responseStop(status, incompleteReason string, sawTool bool) ir.StopReason {
-	if status == "incomplete" && incompleteReason == "max_output_tokens" {
+// responseStop is why a response ended. This dialect has no stop reason:
+// its status, the items it carried, and whether one of them was a refusal
+// say it.
+func responseStop(status, incompleteReason string, sawTool, refused bool) ir.StopReason {
+	incomplete := status == "incomplete"
+	switch {
+	case refused, incomplete && incompleteReason == "content_filter":
+		return ir.StopRefusal
+	case incomplete && incompleteReason == "max_output_tokens":
 		return ir.StopMaxTokens
-	}
-	if sawTool {
+	case sawTool:
 		return ir.StopToolUse
+	default:
+		return ir.StopEndTurn
 	}
-	return ir.StopEndTurn
 }
 
 // respTokenLogProb is one token's entry on this dialect. bytes is a
@@ -561,33 +570,40 @@ func decodeOutputLogProbs(raw jsontext.Value) []ir.TokenLogProb {
 	return out
 }
 
-// decodeOutputText pulls the output_text strings out of a message
-// item's content (string or content-part array).
-func decodeOutputText(raw jsontext.Value) []string {
+// decodeOutputText pulls the strings out of a message item's content
+// (string or content-part array): its output_text and, for a model that
+// declined, its refusal, which refused reports.
+func decodeOutputText(raw jsontext.Value) (texts []string, refused bool) {
 	if len(raw) == 0 {
-		return nil
+		return nil, false
 	}
 	var s string
 	if err := json.Unmarshal(raw, &s, wirejson.In); err == nil {
 		if s == "" {
-			return nil
+			return nil, false
 		}
-		return []string{s}
+		return []string{s}, false
 	}
 	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+		Type    string `json:"type"`
+		Text    string `json:"text"`
+		Refusal string `json:"refusal"`
 	}
 	if err := json.Unmarshal(raw, &parts, wirejson.In); err != nil {
-		return nil
+		return nil, false
 	}
-	var out []string
 	for _, p := range parts {
-		if (p.Type == "output_text" || p.Type == "text") && p.Text != "" {
-			out = append(out, p.Text)
+		switch {
+		case (p.Type == "output_text" || p.Type == "text") && p.Text != "":
+			texts = append(texts, p.Text)
+		case p.Type == "refusal":
+			refused = true
+			if p.Refusal != "" {
+				texts = append(texts, p.Refusal)
+			}
 		}
 	}
-	return out
+	return texts, refused
 }
 
 // ── streaming ───────────────────────────────────────────────────────
@@ -609,6 +625,7 @@ type EventDecoder struct {
 	open     bool
 	openIdx  int
 	sawTool  bool
+	refused  bool
 	usage    *ir.Usage
 }
 
@@ -728,6 +745,9 @@ func (d *EventDecoder) consume(data []byte) error {
 		// whole sequence and is skipped for that reason.
 		d.pending = append(d.pending, ir.Event{Type: ir.EventTextDelta, Index: d.openIdx, Delta: ev.Delta,
 			LogProbs: logProbsToIR(ev.LogProbs)})
+	case "response.refusal.delta":
+		d.refused = true
+		d.pending = append(d.pending, ir.Event{Type: ir.EventTextDelta, Index: d.openIdx, Delta: ev.Delta})
 	case "response.reasoning_summary_text.delta":
 		d.pending = append(d.pending, ir.Event{Type: ir.EventThinkingDelta, Index: d.openIdx, Delta: ev.Delta})
 	case "response.function_call_arguments.delta":
@@ -757,7 +777,7 @@ func (d *EventDecoder) consume(data []byte) error {
 			u := ev.Response.Usage.toUsage()
 			d.usage = &u
 		}
-		d.finish(responseStop(ev.Response.Status, incompleteReason(ev.Response.IncompleteDetails), d.sawTool))
+		d.finish(responseStop(ev.Response.Status, incompleteReason(ev.Response.IncompleteDetails), d.sawTool, d.refused))
 	case "response.failed":
 		d.finished = true
 		if ev.Response.Error != nil {
