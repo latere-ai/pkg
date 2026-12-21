@@ -706,3 +706,24 @@ func FuzzStream(f *testing.F) {
 		checkError(t, err)
 	})
 }
+
+// TestStreamAnEventTheCallersDialectHasNotIsNotAFailedWrite: the encoder
+// refuses an event, the caller is still there, and is told.
+func TestStreamAnEventTheCallersDialectHasNotIsNotAFailedWrite(t *testing.T) {
+	b := open(t, ir.DialectOpenAIResponses, ir.DialectAnthropicMessages)
+	stream := `data: {"type":"message_start","message":{"id":"m","model":"c","usage":{"input_tokens":3}}}` + "\n\n" +
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"image","source":{"type":"url","url":"https://x.example/i.png"}}}` + "\n\n"
+	var out bytes.Buffer
+	usage, err := b.Stream(&out, strings.NewReader(stream), StreamOptions{
+		Fail: func(error) (Failure, bool) {
+			return Failure{Code: "upstream_error", Message: "The answer broke off."}, true
+		},
+	})
+	var e *Error
+	if !errors.As(err, &e) || e.Code != StreamFailed || counts(usage) != (Usage{Input: 3}) {
+		t.Fatalf("usage %+v, err %v, want StreamFailed", usage, err)
+	}
+	if !strings.Contains(out.String(), "The answer broke off.") {
+		t.Fatalf("the caller was not told:\n%s", out.String())
+	}
+}

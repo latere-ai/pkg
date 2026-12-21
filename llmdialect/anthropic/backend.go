@@ -423,6 +423,7 @@ type backendEventDecoder struct {
 	usage    ir.Usage
 	stop     ir.StopReason
 	stopSeq  string
+	blocks   map[int]int // upstream content index to IR block index, for the blocks the IR carries
 }
 
 // Next returns the next IR event, or io.EOF after MessageStop.
@@ -525,25 +526,35 @@ func (d *backendEventDecoder) consume(data []byte) error {
 			return fmt.Errorf("anthropic: %w", err)
 		}
 		if !ok {
-			blk = ir.Block{Type: ir.BlockText}
+			// A block the IR has no member for, such as a server tool's
+			// call, is left out with its deltas, as in a whole response.
+			return nil
 		}
-		d.pending = append(d.pending, ir.Event{Type: ir.EventBlockStart, Index: frame.Index, Block: &blk})
+		if d.blocks == nil {
+			d.blocks = map[int]int{}
+		}
+		index := len(d.blocks)
+		d.blocks[frame.Index] = index
+		d.pending = append(d.pending, ir.Event{Type: ir.EventBlockStart, Index: index, Block: &blk})
 	case "content_block_delta":
-		if frame.Delta == nil {
+		index, ok := d.blocks[frame.Index]
+		if frame.Delta == nil || !ok {
 			return nil
 		}
 		switch frame.Delta.Type {
 		case "text_delta":
-			d.pending = append(d.pending, ir.Event{Type: ir.EventTextDelta, Index: frame.Index, Delta: frame.Delta.Text})
+			d.pending = append(d.pending, ir.Event{Type: ir.EventTextDelta, Index: index, Delta: frame.Delta.Text})
 		case "input_json_delta":
-			d.pending = append(d.pending, ir.Event{Type: ir.EventArgsDelta, Index: frame.Index, Delta: frame.Delta.PartialJSON})
+			d.pending = append(d.pending, ir.Event{Type: ir.EventArgsDelta, Index: index, Delta: frame.Delta.PartialJSON})
 		case "thinking_delta":
-			d.pending = append(d.pending, ir.Event{Type: ir.EventThinkingDelta, Index: frame.Index, Delta: frame.Delta.Thinking})
+			d.pending = append(d.pending, ir.Event{Type: ir.EventThinkingDelta, Index: index, Delta: frame.Delta.Thinking})
 		case "signature_delta":
-			d.pending = append(d.pending, ir.Event{Type: ir.EventSignatureDelta, Index: frame.Index, Delta: frame.Delta.Signature})
+			d.pending = append(d.pending, ir.Event{Type: ir.EventSignatureDelta, Index: index, Delta: frame.Delta.Signature})
 		}
 	case "content_block_stop":
-		d.pending = append(d.pending, ir.Event{Type: ir.EventBlockStop, Index: frame.Index})
+		if index, ok := d.blocks[frame.Index]; ok {
+			d.pending = append(d.pending, ir.Event{Type: ir.EventBlockStop, Index: index})
+		}
 	case "message_delta":
 		if frame.Delta != nil {
 			if frame.Delta.StopReason != nil {

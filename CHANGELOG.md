@@ -74,6 +74,13 @@ under **Removed** or **Changed** with what to do about it.
   caller no longer fails the others.
 - **The requests `authkit/oidc` makes to an issuer end after 10 seconds** when
   the caller's context has no deadline and it was not given an HTTP client.
+- **A translated stream goes on past an Anthropic server tool.** Its call and
+  result, for which the other dialects have no member, are left out whole, as
+  they are in an answer that is not streamed. Their deltas used to end the
+  stream.
+- **`bridge.Stream` reports an event the caller's dialect cannot carry as
+  `StreamFailed`**, with the error frame, and keeps `WriteFailed` for a write
+  to the caller that failed.
 
 ## v0.117.0 - 2026-11-16
 

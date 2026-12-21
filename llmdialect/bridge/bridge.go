@@ -190,8 +190,9 @@ type StreamOptions struct {
 // too, for the part of the stream that was relayed: OutputEstimate then
 // counts what the caller received.
 //
-// A failure of the upstream stream is StreamFailed; one writing to w,
-// or from FirstByte, is WriteFailed. On StreamFailed past the first
+// A failure of the upstream stream is StreamFailed, and so is an event
+// the frontend cannot write in its dialect; one writing to w, or from
+// FirstByte, is WriteFailed. On StreamFailed past the first
 // event, Fail decides the frame: ErrorFrame for the frontend's wire is
 // written and flushed before Stream returns the usage counted so far
 // and the *Error. Before the first event nothing has been written to w,
@@ -225,7 +226,8 @@ func (b *Bridge) StreamResponse(w io.Writer, body []byte, o StreamOptions) (Usag
 
 // pump is the event loop under Stream and StreamResponse.
 func (b *Bridge) pump(w io.Writer, next func() (ir.Event, error), o StreamOptions) (Usage, error) {
-	enc := b.fe.NewEventEncoder(w)
+	sink := &sink{w: w}
+	enc := b.fe.NewEventEncoder(sink)
 	var p parts
 	started := false
 	for {
@@ -256,7 +258,12 @@ func (b *Bridge) pump(w io.Writer, next func() (ir.Event, error), o StreamOption
 		p.fromIR(ev.Usage)
 		if err := enc.Encode(ev); err != nil {
 			usage, _ := p.usage()
-			return usage, wrap(WriteFailed, err)
+			if sink.failed {
+				return usage, wrap(WriteFailed, err)
+			}
+			e := wrap(StreamFailed, err)
+			b.fail(w, o, e)
+			return usage, e
 		}
 		p.delivered += eventLen(ev)
 		if o.Flush != nil {
@@ -265,6 +272,21 @@ func (b *Bridge) pump(w io.Writer, next func() (ir.Event, error), o StreamOption
 	}
 	usage, _ := p.usage()
 	return usage, nil
+}
+
+// sink is the caller's writer, and remembers that a write to it failed:
+// an encoder returns that error and its own refusals alike.
+type sink struct {
+	w      io.Writer
+	failed bool
+}
+
+func (s *sink) Write(p []byte) (int, error) {
+	n, err := s.w.Write(p)
+	if err != nil {
+		s.failed = true
+	}
+	return n, err
 }
 
 // fail writes the frontend wire's error frame for e when Fail says so.

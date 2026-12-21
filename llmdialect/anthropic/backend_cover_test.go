@@ -6,6 +6,7 @@ package anthropic
 import (
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -108,13 +109,42 @@ func TestBackendEventDecoderTolerantFrames(t *testing.T) {
 		[2]string{"message_stop", `{"type":"message_stop"}`},
 	)
 	events := drainBackend(t, stream)
-	// The unknown block header degrades to a text block.
-	if events[1].Type != ir.EventBlockStart || events[1].Block.Type != ir.BlockText {
-		t.Fatalf("unknown block fallback wrong: %+v", events[1])
+	if len(events) != 3 || events[0].Type != ir.EventMessageStart || events[2].Type != ir.EventMessageStop {
+		t.Fatalf("want the message's start, delta and stop alone, got %+v", events)
 	}
-	last := events[len(events)-1]
-	if last.Type != ir.EventMessageStop {
-		t.Fatalf("tail wrong: %+v", events)
+}
+
+// TestBackendEventDecoderLeavesOutBlocksTheIRHasNot: a server tool's call and
+// result carry deltas of their own. They go with their blocks, and the blocks
+// around them are numbered without a gap.
+func TestBackendEventDecoderLeavesOutBlocksTheIRHasNot(t *testing.T) {
+	events := drainBackend(t, anthropicSSE(
+		[2]string{"message_start", `{"type":"message_start","message":{"id":"m","model":"c"}}`},
+		[2]string{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`},
+		[2]string{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Searching."}}`},
+		[2]string{"content_block_stop", `{"type":"content_block_stop","index":0}`},
+		[2]string{"content_block_start", `{"type":"content_block_start","index":1,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{}}}`},
+		[2]string{"content_block_delta", `{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}`},
+		[2]string{"content_block_stop", `{"type":"content_block_stop","index":1}`},
+		[2]string{"content_block_start", `{"type":"content_block_start","index":2,"content_block":{"type":"web_search_tool_result","tool_use_id":"s","content":[]}}`},
+		[2]string{"content_block_stop", `{"type":"content_block_stop","index":2}`},
+		[2]string{"content_block_start", `{"type":"content_block_start","index":3,"content_block":{"type":"text","text":""}}`},
+		[2]string{"content_block_delta", `{"type":"content_block_delta","index":3,"delta":{"type":"text_delta","text":"Found."}}`},
+		[2]string{"content_block_stop", `{"type":"content_block_stop","index":3}`},
+		[2]string{"message_stop", `{"type":"message_stop"}`},
+	))
+	got := make([]string, 0, len(events))
+	for _, ev := range events {
+		got = append(got, fmt.Sprint(ev.Type, " ", ev.Index, " ", ev.Delta))
+	}
+	want := []string{
+		"message_start 0 ",
+		"block_start 0 ", "text_delta 0 Searching.", "block_stop 0 ",
+		"block_start 1 ", "text_delta 1 Found.", "block_stop 1 ",
+		"message_delta 0 ", "message_stop 0 ",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("events = %q\nwant %q", got, want)
 	}
 }
 
