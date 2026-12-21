@@ -38,6 +38,9 @@ under **Removed** or **Changed** with what to do about it.
 
 ### Fixed
 
+- **The egress gateway reads a principal's secrets for every request**, not
+  once for a tunnel, so a secret that is deleted or replaced while a workload
+  keeps a connection open is not sent again.
 - **The usage of a Responses API answer is read**, whole and streamed. The
   bridge knew only the member names of Chat Completions, so `UsageOf` and
   `UsageScanner` reported none.

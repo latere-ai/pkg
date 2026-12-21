@@ -144,8 +144,8 @@ func (g *Gateway) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "egress gateway: loopback target not allowed", http.StatusForbidden)
 		return
 	}
-	m, _ := g.Registry.Get(principal)
-	inspect := m.HostHasSecret(host)
+	secrets, _ := g.Registry.Get(principal)
+	inspect := secrets.HostHasSecret(host)
 
 	hj, ok := w.(http.Hijacker)
 	if !ok {
@@ -175,7 +175,7 @@ func (g *Gateway) handleConnect(w http.ResponseWriter, r *http.Request) {
 	// request context is still live and scopes the upstream dial and the
 	// TLS handshake.
 	if inspect {
-		g.mitm(r.Context(), client, principal, r.Host, m)
+		g.mitm(r.Context(), client, principal, r.Host)
 		return
 	}
 	g.passthrough(r.Context(), client, r.Host)
@@ -221,7 +221,7 @@ func (g *Gateway) passthrough(ctx context.Context, client net.Conn, hostport str
 // differing only in framing. hostport is the CONNECT authority (host:port):
 // the bare host drives leaf minting and substitution scoping, the full
 // host:port drives the upstream dial.
-func (g *Gateway) mitm(ctx context.Context, client net.Conn, principal, hostport string, m *Map) {
+func (g *Gateway) mitm(ctx context.Context, client net.Conn, principal, hostport string) {
 	host := hostOnly(hostport)
 	tc, err := g.CA.leafFor(host)
 	if err != nil {
@@ -245,19 +245,22 @@ func (g *Gateway) mitm(ctx context.Context, client net.Conn, principal, hostport
 	defer func() { _ = tlsClient.Close() }()
 
 	if tlsClient.ConnectionState().NegotiatedProtocol == "h2" {
-		g.mitmH2(tlsClient, principal, host, hostport, m)
+		g.mitmH2(tlsClient, principal, host, hostport)
 		return
 	}
-	g.mitmH1(tlsClient, principal, host, hostport, m)
+	g.mitmH1(tlsClient, principal, host, hostport)
 }
 
 // forward substitutes placeholders in req (scoped to host) and round-trips it to
 // the real upstream over the shared transport. The HTTP/1.1 loop and each HTTP/2
 // stream both call it, so the substitution core is identical across framings.
+// The principal's map is read for each request and not once for the tunnel, so
+// a secret that is deleted or replaced while a tunnel is open is gone from the
+// next request on it.
 // A substitution error (a resolver that could not produce a secret) fails the
 // request before it leaves, so a placeholder meant to be replaced is never
 // sent upstream. A request Dial refused is reported to Refused.
-func (g *Gateway) forward(principal, host, hostport string, req *http.Request, m *Map) (*http.Response, error) {
+func (g *Gateway) forward(principal, host, hostport string, req *http.Request) (*http.Response, error) {
 	if !sameAuthority(req.Host, hostport) {
 		g.log().WarnContext(req.Context(), "egress misdirected request", "host", host, "request_host", req.Host)
 		return nil, errMisdirected
@@ -265,6 +268,7 @@ func (g *Gateway) forward(principal, host, hostport string, req *http.Request, m
 	req.URL.Scheme = "https"
 	req.URL.Host = hostport
 	req.RequestURI = ""
+	m, _ := g.Registry.Get(principal)
 	if _, err := SubstituteHTTPRequestContext(req.Context(), host, req, m); err != nil {
 		g.log().WarnContext(req.Context(), "egress substitute", "host", host, "err", err)
 		return nil, err
@@ -279,14 +283,14 @@ func (g *Gateway) forward(principal, host, hostport string, req *http.Request, m
 // mitmH1 serves the workload's HTTP/1.1 requests, looping for keep-alive. Each
 // request is substituted and forwarded; the response streams back byte-for-byte
 // (SSE-safe: no buffering).
-func (g *Gateway) mitmH1(tlsClient *tls.Conn, principal, host, hostport string, m *Map) {
+func (g *Gateway) mitmH1(tlsClient *tls.Conn, principal, host, hostport string) {
 	br := bufio.NewReader(tlsClient)
 	for {
 		req, err := http.ReadRequest(br)
 		if err != nil {
 			return // EOF or client closed
 		}
-		resp, err := g.forward(principal, host, hostport, req, m)
+		resp, err := g.forward(principal, host, hostport, req)
 		if errors.Is(err, errMisdirected) {
 			writeMisdirected(tlsClient)
 			return
@@ -325,9 +329,9 @@ func (g *Gateway) mitmH1(tlsClient *tls.Conn, principal, host, hostport string, 
 // as mitmH1 and copies the upstream response (status, headers, streamed body,
 // trailers) back. http2.Server multiplexes streams over the one connection and
 // runs the handler per stream, so forwarding state never crosses streams.
-func (g *Gateway) mitmH2(tlsClient *tls.Conn, principal, host, hostport string, m *Map) {
+func (g *Gateway) mitmH2(tlsClient *tls.Conn, principal, host, hostport string) {
 	h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		resp, err := g.forward(principal, host, hostport, req, m)
+		resp, err := g.forward(principal, host, hostport, req)
 		if errors.Is(err, errMisdirected) {
 			w.WriteHeader(http.StatusMisdirectedRequest)
 			return
