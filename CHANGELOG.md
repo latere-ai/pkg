@@ -44,6 +44,8 @@ under **Removed** or **Changed** with what to do about it.
 - **An HTTP/1.1 connection through the egress gateway stays in step** when the
   upstream answers before it has read the request's body: the next request is
   read only after the rest of that body, or the connection is closed.
+- **The egress gateway bounds a request's headers on HTTP/1.1** at 1 MiB, as it
+  does on HTTP/2, and answers 431 above that.
 - **The usage of a Responses API answer is read**, whole and streamed. The
   bridge knew only the member names of Chat Completions, so `UsageOf` and
   `UsageScanner` reported none.

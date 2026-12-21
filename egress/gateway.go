@@ -285,12 +285,19 @@ func (g *Gateway) forward(principal, host, hostport string, req *http.Request) (
 // request is substituted and forwarded; the response streams back byte-for-byte
 // (SSE-safe: no buffering).
 func (g *Gateway) mitmH1(tlsClient *tls.Conn, principal, host, hostport string) {
-	br := bufio.NewReader(tlsClient)
+	conn := &headLimiter{r: tlsClient}
+	br := bufio.NewReader(conn)
 	for {
+		conn.startHead()
 		req, err := http.ReadRequest(br)
+		if errors.Is(err, errHeadTooLarge) {
+			refuseHead(tlsClient)
+			return
+		}
 		if err != nil {
 			return // EOF or client closed
 		}
+		conn.endHead()
 		body := trackBody(req)
 		resp, err := g.forward(principal, host, hostport, req)
 		if errors.Is(err, errMisdirected) {
@@ -329,6 +336,48 @@ func (g *Gateway) mitmH1(tlsClient *tls.Conn, principal, host, hostport string) 
 		if werr != nil || !body.finish(earlyAnswerDrain) || req.Close || resp.Close {
 			return
 		}
+	}
+}
+
+// maxHeadBytes bounds a request's line and headers on an HTTP/1.1 connection,
+// which http.ReadRequest leaves to its caller. It is the bound an http.Server
+// has, and the one the HTTP/2 side holds.
+const maxHeadBytes = http.DefaultMaxHeaderBytes
+
+// errHeadTooLarge is a request head above maxHeadBytes.
+var errHeadTooLarge = errors.New("egress: the request head is too large")
+
+// headLimiter reads a connection and refuses to read more than maxHeadBytes
+// of it for one request head. A body it reads without a bound. A head starts
+// only after the body before it, so the two never read at once.
+type headLimiter struct {
+	r      io.Reader
+	inHead bool
+	left   int
+}
+
+func (l *headLimiter) startHead() { l.inHead, l.left = true, maxHeadBytes }
+func (l *headLimiter) endHead()   { l.inHead = false }
+
+func (l *headLimiter) Read(p []byte) (int, error) {
+	if !l.inHead {
+		return l.r.Read(p)
+	}
+	if l.left == 0 {
+		return 0, errHeadTooLarge
+	}
+	n, err := l.r.Read(p[:min(len(p), l.left)])
+	l.left -= n
+	return n, err
+}
+
+// refuseHead answers a request whose head is above maxHeadBytes. It then ends
+// its own side and reads on for a moment, so that a workload still sending the
+// rest gets the answer and not a reset.
+func refuseHead(c *tls.Conn) {
+	_, _ = io.WriteString(c, "HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+	if c.CloseWrite() == nil && c.SetReadDeadline(time.Now().Add(500*time.Millisecond)) == nil {
+		_, _ = io.Copy(io.Discard, c)
 	}
 }
 

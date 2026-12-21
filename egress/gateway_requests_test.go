@@ -156,6 +156,39 @@ func TestGateway_AnswerInPlaceOfAnExpectedBodyClosesTheConnection(t *testing.T) 
 	}
 }
 
+// TestGateway_H1RequestHeadIsBounded: a head has a bound, a body does not count
+// toward it, and each request on the connection has its own.
+func TestGateway_H1RequestHeadIsBounded(t *testing.T) {
+	u, ca, _, proxy := gatewayFor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, err := io.Copy(io.Discard, r.Body)
+		_, _ = fmt.Fprint(w, n, err)
+	}), false)
+	tc := rawTunnel(t, u, ca, proxy)
+	br := bufio.NewReader(tc)
+	head := "X-A: " + strings.Repeat("a", maxHeadBytes*3/4) + "\r\n"
+	body := strings.Repeat("x", 3*maxHeadBytes)
+	for i := range 3 {
+		if _, err := fmt.Fprintf(tc, "POST / HTTP/1.1\r\nHost: %s\r\n%sContent-Length: %d\r\n\r\n%s", u.host(), head, len(body), body); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(br, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(resp.Body)
+		if want := fmt.Sprint(len(body), nil); err != nil || string(got) != want {
+			t.Fatalf("request %d: %d %q %v, want %q", i+1, resp.StatusCode, got, err, want)
+		}
+	}
+	go func() { // a head that has not ended, which only the gateway can answer
+		_, _ = fmt.Fprintf(tc, "GET / HTTP/1.1\r\nHost: %s\r\nX-A: %s", u.host(), strings.Repeat("a", 2*maxHeadBytes))
+	}()
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil || resp.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
+		t.Fatalf("a head above the bound = %v %v, want 431", resp, err)
+	}
+}
+
 // stubBody is a body whose end the test decides.
 type stubBody struct {
 	io.Reader
