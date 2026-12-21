@@ -28,10 +28,8 @@ func TestProbesWithoutAReadiness(t *testing.T) {
 			t.Errorf("%s: %d %q", p, rec.Code, rec.Body.String())
 		}
 	}
-	for _, p := range []string{"/metrics", "/healthz"} {
-		if rec := get(t, h, p); rec.Code != http.StatusNotFound {
-			t.Errorf("%s without an option must be 404, got %d", p, rec.Code)
-		}
+	if rec := get(t, h, "/metrics"); rec.Code != http.StatusNotFound {
+		t.Errorf("/metrics without a handler must be 404, got %d", rec.Code)
 	}
 }
 
@@ -112,13 +110,6 @@ func TestMetricsIsMountedWhenGiven(t *testing.T) {
 	rec := get(t, Handler(Options{Metrics: m}), "/metrics")
 	if rec.Code != http.StatusOK || rec.Body.String() != "x_total 1\n" {
 		t.Fatalf("%d %q", rec.Code, rec.Body.String())
-	}
-}
-
-func TestLegacyHealthzAliasesLivez(t *testing.T) {
-	h := Handler(Options{LegacyHealthz: true, Ready: func(context.Context) error { return errors.New("down") }})
-	if rec := get(t, h, "/healthz"); rec.Code != http.StatusOK || rec.Body.String() != "ok\n" {
-		t.Fatalf("/healthz: %d %q", rec.Code, rec.Body.String())
 	}
 }
 

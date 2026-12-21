@@ -43,10 +43,6 @@ type Options struct {
 	Version   string
 	Commit    string
 	BuildTime string
-	// LegacyHealthz mounts /healthz as an alias of /livez, so a manifest
-	// that still probes the old path keeps working for one release while
-	// it is moved.
-	LegacyHealthz bool
 }
 
 // Check is one named readiness condition.
@@ -82,11 +78,7 @@ type Build struct {
 // of the probes through its ingress.
 func Handler(o Options) http.Handler {
 	mux := http.NewServeMux()
-	live := func(w http.ResponseWriter, _ *http.Request) { ok(w) }
-	mux.HandleFunc("GET /livez", live)
-	if o.LegacyHealthz {
-		mux.HandleFunc("GET /healthz", live)
-	}
+	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { ok(w) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		if o.Ready != nil {
 			ctx := r.Context()

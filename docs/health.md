@@ -41,6 +41,5 @@ failure.
 1. Mount `health.Handler(health.Options{...})` on the internal listener,
    with `Ready` composed from `health.Checks` and `Metrics` where the
    service has a registry.
-2. Set `LegacyHealthz: true` if a manifest still probes `/healthz`, and
-   change the manifest to `/livez` and `/readyz` in the same release.
-3. Drop `LegacyHealthz` in the release after.
+2. Point the manifest's probes at `/livez` and `/readyz` in the same
+   release.

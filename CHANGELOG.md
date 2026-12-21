@@ -65,6 +65,8 @@ under **Removed** or **Changed** with what to do about it.
   `oidc.Client.GetSessionByName`, which served a move of variable and cookie
   names; and `bridge.CountTokens`, for which `CountTokensFor` with the body's
   dialect stands in.
+- **`health.Options.LegacyHealthz`**, the `/healthz` alias for the one release
+  in which a manifest moves. Point probes at `/livez` and `/readyz`.
 
 ### Fixed
 
