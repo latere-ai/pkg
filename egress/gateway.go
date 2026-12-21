@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/net/http2"
 )
@@ -290,6 +291,7 @@ func (g *Gateway) mitmH1(tlsClient *tls.Conn, principal, host, hostport string) 
 		if err != nil {
 			return // EOF or client closed
 		}
+		body := trackBody(req)
 		resp, err := g.forward(principal, host, hostport, req)
 		if errors.Is(err, errMisdirected) {
 			writeMisdirected(tlsClient)
@@ -316,11 +318,70 @@ func (g *Gateway) mitmH1(tlsClient *tls.Conn, principal, host, hostport string) 
 		if resp.ContentLength < 0 && len(resp.TransferEncoding) == 0 && req.Method != http.MethodHead && bodyAllowed(resp.StatusCode) {
 			resp.TransferEncoding = []string{"chunked"}
 		}
+		// A workload that waits to be told to send its body does not send
+		// it after a final answer, and whether it had begun is not known
+		// here, so nothing after this answer can be read as a request.
+		if req.Header.Get("Expect") != "" {
+			resp.Close = true
+		}
 		werr := resp.Write(tlsClient)
 		_ = resp.Body.Close()
-		if werr != nil || req.Close || resp.Close {
+		if werr != nil || !body.finish(earlyAnswerDrain) || req.Close || resp.Close {
 			return
 		}
+	}
+}
+
+// earlyAnswerDrain is how long the rest of a request's body is read and
+// thrown away once the upstream has answered without it. Closing at once
+// would reset the connection under a workload that is still sending, which
+// can lose it the answer.
+const earlyAnswerDrain = 5 * time.Second
+
+// requestBody is a request's body on a connection that carries more requests.
+// A transport may read and close the body after it has returned the response,
+// so the connection is at the next request only once Close has returned.
+type requestBody struct {
+	io.ReadCloser
+	once sync.Once
+	err  error
+}
+
+// trackBody puts a requestBody in the place of req's body and returns it, or
+// nil for a request without a body.
+func trackBody(req *http.Request) *requestBody {
+	if req.Body == nil || req.Body == http.NoBody {
+		return nil
+	}
+	b := &requestBody{ReadCloser: req.Body}
+	req.Body = b
+	return b
+}
+
+// Close reads the body to its end, as closing the body of http.ReadRequest
+// does, and reports why it could not. Every caller waits for the first one and
+// gets its answer.
+func (b *requestBody) Close() error {
+	b.once.Do(func() { b.err = b.ReadCloser.Close() })
+	return b.err
+}
+
+// finish closes the body and reports whether that left the connection at the
+// start of the next request within d. After a false the caller closes the
+// connection, which ends a read that is still waiting on it.
+func (b *requestBody) finish(d time.Duration) bool {
+	if b == nil {
+		return true
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- b.Close() }()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case err := <-closed:
+		return err == nil
+	case <-t.C:
+		return false
 	}
 }
 

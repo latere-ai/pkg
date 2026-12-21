@@ -41,6 +41,9 @@ under **Removed** or **Changed** with what to do about it.
 - **The egress gateway reads a principal's secrets for every request**, not
   once for a tunnel, so a secret that is deleted or replaced while a workload
   keeps a connection open is not sent again.
+- **An HTTP/1.1 connection through the egress gateway stays in step** when the
+  upstream answers before it has read the request's body: the next request is
+  read only after the rest of that body, or the connection is closed.
 - **The usage of a Responses API answer is read**, whole and streamed. The
   bridge knew only the member names of Chat Completions, so `UsageOf` and
   `UsageScanner` reported none.
