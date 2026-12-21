@@ -37,8 +37,8 @@ type TTLCache[K comparable, V any] struct {
 // map is small enough that lazy eviction on Get is sufficient.
 const sweepThreshold = 256
 
-// sweepBudget caps how many entries a single Set scans for expiry, so the
-// hot insert path stays O(1) amortized rather than O(n) per call.
+// sweepBudget caps how many entries one scan for expiry looks at, so that an
+// insert costs the same whatever the size of the map.
 const sweepBudget = 8
 
 // Option configures a [TTLCache].
@@ -139,9 +139,16 @@ func (c *TTLCache[K, V]) removeLocked(key K, e entry[V]) {
 }
 
 // removeOneExpiredLocked removes one expired non-permanent entry, returning
-// whether it reclaimed a slot. The caller must hold c.mu.
+// whether it reclaimed a slot. It looks at sweepBudget entries, so in a larger
+// map it can miss one, and the caller then evicts the least recently used. The
+// caller must hold c.mu.
 func (c *TTLCache[K, V]) removeOneExpiredLocked(now time.Time) bool {
+	scanned := 0
 	for k, e := range c.entries {
+		if scanned >= sweepBudget {
+			break
+		}
+		scanned++
 		if !e.permanent && now.After(e.expiresAt) {
 			c.removeLocked(k, e)
 			return true
@@ -153,7 +160,7 @@ func (c *TTLCache[K, V]) removeOneExpiredLocked(now time.Time) bool {
 // sweepExpiredLocked opportunistically reclaims expired non-permanent entries
 // so their map slots do not leak when the same key is never read again. It is
 // bounded: it does nothing until the map exceeds sweepThreshold, and it scans
-// at most sweepBudget entries per call, keeping the insert path O(1) amortized.
+// at most sweepBudget entries per call.
 // Permanent and live entries are left untouched. The caller must hold c.mu.
 func (c *TTLCache[K, V]) sweepExpiredLocked() {
 	if len(c.entries) <= sweepThreshold {

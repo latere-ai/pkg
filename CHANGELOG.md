@@ -110,6 +110,9 @@ under **Removed** or **Changed** with what to do about it.
   plain-text 500.
 - **Usage in the Responses API's shape counts cache writes** in
   `input_tokens` and `total_tokens`, as the Chat Completions shape does.
+- **An insert into a full `cache.TTLCache` costs the same at any size.** It
+  looks at a few entries for an expired one before it evicts the least
+  recently used, where it went through the whole map.
 
 ## v0.117.0 - 2026-11-16
 

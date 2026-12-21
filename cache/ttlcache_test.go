@@ -218,6 +218,32 @@ func TestTTLCache_SetPermanentSweepsExpiredBeforeEviction(t *testing.T) {
 	}
 }
 
+// TestTTLCache_InsertAtTheCapLooksAtAFewEntries checks that an insert into a
+// full cache does not go through all of it for an expired entry. The scan
+// starts anywhere in the map, so it can come upon the one expired entry of
+// 4096: three caches in a row is one run in ten million.
+func TestTTLCache_InsertAtTheCapLooksAtAFewEntries(t *testing.T) {
+	const size = 4096
+	for range 3 {
+		now := time.Unix(0, 0)
+		c := New[int, int](time.Minute, WithMaxSize[int, int](size), WithClock[int, int](func() time.Time { return now }))
+		c.SetPermanent(0, 0) // the least recently used
+		c.Set(1, 1)
+		now = now.Add(2 * time.Minute)
+		for i := 2; i < size; i++ {
+			c.SetPermanent(i, i)
+		}
+		c.SetPermanent(size, size)
+		if c.Len() != size {
+			t.Fatalf("Len = %d, want %d", c.Len(), size)
+		}
+		if _, ok := c.Get(0); !ok {
+			return // evicted, the expired entry was not looked for further
+		}
+	}
+	t.Fatal("every insert at the cap found the one expired entry")
+}
+
 // TestTTLCache_Invalidate verifies that Invalidate removes a TTL-based entry.
 func TestTTLCache_Invalidate(t *testing.T) {
 	c := New[string, int](time.Minute)
