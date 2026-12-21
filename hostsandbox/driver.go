@@ -778,12 +778,18 @@ func isStage(pid int, start int64) bool {
 // and on procps: "Sat Sep 12 21:17:31 2026".
 const psStartLayout = "Mon Jan _2 15:04:05 2006"
 
+// psEnv is the environment ps runs in. ps prints a start time in its locale
+// and its time zone, so both are pinned: the date parses on every machine, and
+// a machine that moves to another zone reads the same start time as before.
+func psEnv() []string {
+	return append(os.Environ(), "LC_ALL=C", "TZ=UTC")
+}
+
 // startTime is the process start time in Unix seconds, read through ps so
-// that one code path serves macOS and Linux. The locale is pinned so the date
-// parses the same on every machine.
+// that one code path serves macOS and Linux, in the environment psEnv pins.
 var startTime = func(pid int) (int64, error) {
 	command := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "lstart=") //nolint:gosec,noctx // a fixed command over an integer pid
-	command.Env = append(os.Environ(), "LC_ALL=C")
+	command.Env = psEnv()
 	output, err := command.Output()
 	if err != nil {
 		return 0, fmt.Errorf("read start time of pid %d: %w", pid, err)
@@ -801,7 +807,7 @@ var startTime = func(pid int) (int64, error) {
 // on macOS and on procps.
 var groupStarts = func(pgid int) ([]int64, error) {
 	command := exec.Command("ps", "-A", "-o", "pgid=,lstart=") //nolint:gosec,noctx // a fixed command
-	command.Env = append(os.Environ(), "LC_ALL=C")
+	command.Env = psEnv()
 	output, err := command.Output()
 	if err != nil {
 		return nil, fmt.Errorf("list process group %d: %w", pgid, err)
@@ -834,7 +840,7 @@ func parseGroupStarts(output string, pgid int) ([]int64, error) {
 // parseStart reads a start time printed in psStartLayout, split into fields.
 func parseStart(fields []string) (int64, error) {
 	text := strings.Join(fields, " ")
-	started, err := time.ParseInLocation(psStartLayout, text, time.Local)
+	started, err := time.ParseInLocation(psStartLayout, text, time.UTC)
 	if err != nil {
 		return 0, fmt.Errorf("ps printed %q: %w", text, err)
 	}

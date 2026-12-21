@@ -101,6 +101,10 @@ under **Removed** or **Changed** with what to do about it.
 - **The local sandbox's proxy passes a plain HTTP answer on as it comes.** An
   event stream reaches the stage event by event, and an answer the
   destination broke off is an error to the client instead of a short body.
+- **A local stage is still found after the machine changes time zone.** Its
+  start time is read in UTC, so a running stage stays the driver's to observe
+  and stop. A stage that an earlier release started is not found by this one,
+  so stop the local stages before the update.
 
 ## v0.117.0 - 2026-11-16
 

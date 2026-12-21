@@ -547,7 +547,7 @@ func TestGroupStartsReadsPS(t *testing.T) {
 	if err != nil || len(starts) != 2 {
 		t.Fatalf("starts = %v, %v", starts, err)
 	}
-	if first := time.Unix(starts[0], 0).In(time.Local); first.Day() != 6 || first.Second() != 1 {
+	if first := time.Unix(starts[0], 0).UTC(); first.Day() != 6 || first.Second() != 1 {
 		t.Errorf("a single-digit day parsed to %v", first)
 	}
 	if _, err := parseGroupStarts(output, 900); err == nil {
@@ -574,20 +574,17 @@ func FuzzParseGroupStarts(f *testing.F) {
 	f.Add("\n\n 712", 712, int64(-1))
 	f.Fuzz(func(t *testing.T, output string, pgid int, unix int64) {
 		_, _ = parseGroupStarts(output, pgid)
-		stamp := time.Unix(unix, 0).In(time.Local)
+		stamp := time.Unix(unix, 0).UTC()
 		if stamp.Year() < 1000 || stamp.Year() > 9999 {
 			return
 		}
-		// The comparison is of wall-clock text, because an hour that a
-		// daylight-saving change repeats reads back as either instant.
-		want := stamp.Format(psStartLayout)
-		line := fmt.Sprintf("%5d %s\n", pgid, want)
+		line := fmt.Sprintf("%5d %s\n", pgid, stamp.Format(psStartLayout))
 		starts, err := parseGroupStarts(line, pgid)
 		if err != nil || len(starts) != 1 {
 			t.Fatalf("%q read back as %v, %v", line, starts, err)
 		}
-		if got := time.Unix(starts[0], 0).In(time.Local).Format(psStartLayout); got != want {
-			t.Fatalf("%q read back as %s", line, got)
+		if starts[0] != unix {
+			t.Fatalf("%q read back as %d, want %d", line, starts[0], unix)
 		}
 	})
 }
@@ -881,6 +878,21 @@ func TestStartTimeIsReadThroughPS(t *testing.T) {
 	}
 	if !isStage(sleeper.Process.Pid, start) || isStage(sleeper.Process.Pid, start+1) || isStage(0, start) {
 		t.Fatal("liveness does not follow the start time")
+	}
+	// The machine moves to another time zone while the process runs. At
+	// least one of the two is another zone than the machine's own.
+	own, err := groupStarts(syscall.Getpgrp())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, zone := range []string{"Asia/Tokyo", "America/Los_Angeles"} {
+		t.Setenv("TZ", zone)
+		if !isStage(sleeper.Process.Pid, start) {
+			t.Errorf("in %s the process is not the one that was started", zone)
+		}
+		if moved, err := groupStarts(syscall.Getpgrp()); err != nil || !slices.Contains(moved, own[0]) {
+			t.Errorf("in %s the group started at %v, %v; it held %d", zone, moved, err, own[0])
+		}
 	}
 	if _, err := startTime(999999); err == nil {
 		t.Fatal("a pid that does not exist has a start time")
