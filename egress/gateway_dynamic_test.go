@@ -25,7 +25,7 @@ func TestGateway_DynamicCredential(t *testing.T) {
 		AllowedHosts: []string{up.hostIP(t)},
 		Resolve:      cc.Resolve,
 	}})
-	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer allow": "p-1"})
+	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer allow": "p-1"})
 	client := clientThrough(t, proxy.URL, "Bearer allow", bothRoots(ca, up))
 
 	req, _ := http.NewRequest("GET", up.server.URL+"/echo", nil)

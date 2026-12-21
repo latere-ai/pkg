@@ -21,15 +21,6 @@ import (
 	"time"
 )
 
-// staticAuth is an Authenticator over a fixed table: it maps a full
-// Proxy-Authorization header value to a principal.
-type staticAuth map[string]string
-
-func (s staticAuth) Authenticate(h string) (string, bool) {
-	id, ok := s[strings.TrimSpace(h)]
-	return id, ok
-}
-
 // upstream records the Authorization header it received and echoes request info.
 type upstream struct {
 	server   *httptest.Server
@@ -122,7 +113,7 @@ func TestGateway_SubstitutesForAllowedHost(t *testing.T) {
 		Secret:       []byte("sk-realsecret"),
 		AllowedHosts: []string{up.hostIP(t)},
 	}})
-	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer allow": "p-1"})
+	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer allow": "p-1"})
 	client := clientThrough(t, proxy.URL, "Bearer allow", bothRoots(ca, up))
 
 	req, _ := http.NewRequest("GET", up.server.URL+"/echo?api_key=cph_placeholder", nil)
@@ -158,7 +149,7 @@ func TestGateway_PassthroughLeavesPlaceholder(t *testing.T) {
 		Secret:       []byte("sk-realsecret"),
 		AllowedHosts: []string{"api.provider.example"},
 	}})
-	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer deny": "p-1"})
+	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer deny": "p-1"})
 	client := clientThrough(t, proxy.URL, "Bearer deny", bothRoots(ca, up))
 
 	req, _ := http.NewRequest("GET", up.server.URL+"/echo", nil)
@@ -180,7 +171,7 @@ func TestGateway_PassthroughLeavesPlaceholder(t *testing.T) {
 func TestGateway_RequiresProxyAuth(t *testing.T) {
 	up := newUpstream(t)
 	ca, _, _, _ := GenerateCA("")
-	proxy := newGateway(t, NewRegistry(), ca, up, staticAuth{})
+	proxy := newGateway(t, NewRegistry(), ca, up, StaticAuth{})
 	client := clientThrough(t, proxy.URL, "Bearer nope", bothRoots(ca, up))
 	req, _ := http.NewRequest("GET", up.server.URL+"/echo", nil)
 	resp, err := client.Do(req)
@@ -199,7 +190,7 @@ func TestGateway_RequiresProxyAuth(t *testing.T) {
 func TestGateway_ProxyAuthenticateRealm(t *testing.T) {
 	ca, _, _, _ := GenerateCA("")
 	for realm, want := range map[string]string{"": DefaultRealm, "acme-egress": "acme-egress"} {
-		gw := &Gateway{Registry: NewRegistry(), CA: ca, Auth: staticAuth{}, Realm: realm}
+		gw := &Gateway{Registry: NewRegistry(), CA: ca, Auth: StaticAuth{}, Realm: realm}
 		req := httptest.NewRequest(http.MethodConnect, "http://api.example.com:443", nil)
 		req.Host = "api.example.com:443"
 		rr := httptest.NewRecorder()
@@ -223,7 +214,7 @@ func TestGateway_SSEStreamsThrough(t *testing.T) {
 		Secret:       []byte("sk-realsecret"),
 		AllowedHosts: []string{up.hostIP(t)},
 	}})
-	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer allow": "p-1"})
+	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer allow": "p-1"})
 	client := clientThrough(t, proxy.URL, "Bearer allow", bothRoots(ca, up))
 
 	req, _ := http.NewRequest("GET", up.server.URL+"/sse", nil)
@@ -255,7 +246,7 @@ func TestGateway_SSEStreamsThrough(t *testing.T) {
 func TestGateway_RejectsNonConnect(t *testing.T) {
 	up := newUpstream(t)
 	ca, _, _, _ := GenerateCA("")
-	gw := &Gateway{Registry: NewRegistry(), CA: ca, Auth: staticAuth{}, UpstreamTLS: &tls.Config{RootCAs: up.rootPool()}}
+	gw := &Gateway{Registry: NewRegistry(), CA: ca, Auth: StaticAuth{}, UpstreamTLS: &tls.Config{RootCAs: up.rootPool()}}
 	proxy := httptest.NewServer(gw)
 	t.Cleanup(proxy.Close)
 	resp, err := http.Get(proxy.URL + "/")
@@ -269,11 +260,11 @@ func TestGateway_RejectsNonConnect(t *testing.T) {
 }
 
 // A CONNECT to the gateway's own loopback must be refused before any dial, so
-// an authenticated workload cannot tunnel to an in-process listener on a path
-// that bypasses the network policy and any sidecar.
+// an authenticated workload cannot tunnel to the in-process ingest API (SSRF)
+// on a path that bypasses the network policy and any sidecar.
 func TestGateway_RejectsLoopbackConnect(t *testing.T) {
 	ca, _, _, _ := GenerateCA("")
-	gw := &Gateway{Registry: NewRegistry(), CA: ca, Auth: staticAuth{"Bearer t": "p-1"}, BlockLoopbackTargets: true}
+	gw := &Gateway{Registry: NewRegistry(), CA: ca, Auth: StaticAuth{"Bearer t": "p-1"}, BlockLoopbackTargets: true}
 	proxy := httptest.NewServer(gw)
 	t.Cleanup(proxy.Close)
 
@@ -325,7 +316,7 @@ func TestGateway_UpstreamFailureIs502(t *testing.T) {
 	}})
 	// UpstreamTLS trusts nothing, so the gateway's dial to the upstream fails
 	// certificate verification.
-	gw := &Gateway{Registry: reg, CA: ca, Auth: staticAuth{"Bearer allow": "p-1"}, UpstreamTLS: &tls.Config{RootCAs: x509.NewCertPool()}}
+	gw := &Gateway{Registry: reg, CA: ca, Auth: StaticAuth{"Bearer allow": "p-1"}, UpstreamTLS: &tls.Config{RootCAs: x509.NewCertPool()}}
 	proxy := httptest.NewServer(gw)
 	t.Cleanup(proxy.Close)
 	// The client trusts only the egress CA (for the inner inspected leg).
@@ -399,7 +390,7 @@ func TestGateway_PassthroughPropagatesUpstreamClose(t *testing.T) {
 	}()
 
 	ca, _, _, _ := GenerateCA("")
-	gw := &Gateway{Registry: NewRegistry(), CA: ca, Auth: staticAuth{"Bearer t": "p-1"}}
+	gw := &Gateway{Registry: NewRegistry(), CA: ca, Auth: StaticAuth{"Bearer t": "p-1"}}
 	proxy := httptest.NewServer(gw)
 	t.Cleanup(proxy.Close)
 
@@ -458,7 +449,7 @@ func TestGateway_ConnectPipelinedBytesReachUpstream(t *testing.T) {
 	}()
 
 	ca, _, _, _ := GenerateCA("")
-	gw := &Gateway{Registry: NewRegistry(), CA: ca, Auth: staticAuth{"Bearer t": "p-1"}}
+	gw := &Gateway{Registry: NewRegistry(), CA: ca, Auth: StaticAuth{"Bearer t": "p-1"}}
 	proxy := httptest.NewServer(gw)
 	t.Cleanup(proxy.Close)
 
@@ -499,7 +490,7 @@ func TestGateway_PassthroughDialFailure(t *testing.T) {
 	ca, _, _, _ := GenerateCA("")
 	reg := NewRegistry()
 	reg.Set("p-1", []Entry{{Placeholder: []byte("cph_x"), Secret: []byte("s"), AllowedHosts: []string{"api.provider.example"}}})
-	gw := &Gateway{Registry: reg, CA: ca, Auth: staticAuth{"Bearer t": "p-1"}}
+	gw := &Gateway{Registry: reg, CA: ca, Auth: StaticAuth{"Bearer t": "p-1"}}
 	proxy := httptest.NewServer(gw)
 	t.Cleanup(proxy.Close)
 	caPool := x509.NewCertPool()
@@ -519,7 +510,7 @@ func TestGateway_PassthroughDialFailure(t *testing.T) {
 // A ResponseWriter that can't be hijacked yields 500 (CONNECT needs a raw conn).
 func TestGateway_HijackUnsupported(t *testing.T) {
 	ca, _, _, _ := GenerateCA("")
-	gw := &Gateway{Registry: NewRegistry(), CA: ca, Auth: staticAuth{"Bearer t": "p-1"}}
+	gw := &Gateway{Registry: NewRegistry(), CA: ca, Auth: StaticAuth{"Bearer t": "p-1"}}
 	req := httptest.NewRequest(http.MethodConnect, "http://api.example.com:443", nil)
 	req.Host = "api.example.com:443"
 	req.Header.Set("Proxy-Authorization", "Bearer t")
@@ -536,7 +527,7 @@ func TestGateway_LogWhenSet(t *testing.T) {
 	ca, _, _, _ := GenerateCA("")
 	reg := NewRegistry()
 	reg.Set("p-1", []Entry{{Placeholder: []byte("cph_x"), Secret: []byte("s"), AllowedHosts: []string{"api.provider.example"}}})
-	gw := &Gateway{Registry: reg, CA: ca, Auth: staticAuth{"Bearer t": "p-1"}, Log: slog.New(slog.DiscardHandler)}
+	gw := &Gateway{Registry: reg, CA: ca, Auth: StaticAuth{"Bearer t": "p-1"}, Log: slog.New(slog.DiscardHandler)}
 	ts := httptest.NewServer(gw)
 	t.Cleanup(ts.Close)
 	caPool := x509.NewCertPool()
@@ -555,7 +546,7 @@ func TestGateway_MITMHandshakeFailure(t *testing.T) {
 	ca, _, _, _ := GenerateCA("")
 	reg := NewRegistry()
 	reg.Set("p-1", []Entry{{Placeholder: []byte("cph_x"), Secret: []byte("s"), AllowedHosts: []string{"api.provider.example"}}})
-	gw := &Gateway{Registry: reg, CA: ca, Auth: staticAuth{"Bearer t": "p-1"}}
+	gw := &Gateway{Registry: reg, CA: ca, Auth: StaticAuth{"Bearer t": "p-1"}}
 	ts := httptest.NewServer(gw)
 	t.Cleanup(ts.Close)
 
@@ -590,7 +581,7 @@ func TestGateway_MITMLeafMintFailure(t *testing.T) {
 	reg.Set("p-1", []Entry{{Placeholder: []byte("cph_x"), Secret: []byte("s"), AllowedHosts: []string{"api.provider.example"}}})
 	ca.keygen = func() (*ecdsa.PrivateKey, error) { return nil, errors.New("no keys") }
 	logs := &syncBuffer{}
-	gw := &Gateway{Registry: reg, CA: ca, Auth: staticAuth{"Bearer t": "p-1"}, Log: slog.New(slog.NewTextHandler(logs, nil))}
+	gw := &Gateway{Registry: reg, CA: ca, Auth: StaticAuth{"Bearer t": "p-1"}, Log: slog.New(slog.NewTextHandler(logs, nil))}
 	ts := httptest.NewServer(gw)
 	t.Cleanup(ts.Close)
 
@@ -642,7 +633,7 @@ func TestGateway_MITMCloseAndBadRequest(t *testing.T) {
 	ca, _, _, _ := GenerateCA("")
 	reg := NewRegistry()
 	reg.Set("p-1", []Entry{{Placeholder: []byte("cph_placeholder"), Secret: []byte("sk"), AllowedHosts: []string{up.hostIP(t)}}})
-	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer allow": "p-1"})
+	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer allow": "p-1"})
 
 	// (a) Connection: close -> gateway returns after one request.
 	client := clientThrough(t, proxy.URL, "Bearer allow", bothRoots(ca, up))
@@ -695,7 +686,7 @@ func TestEgressControl_SubstitutedHostGetsRealSecret(t *testing.T) {
 		Secret:       []byte("sk-real-secret"),
 		AllowedHosts: []string{up.hostIP(t)},
 	}})
-	gw := &Gateway{Registry: reg, CA: ca, Auth: staticAuth{"Bearer t": "p-1"}, UpstreamTLS: upstreamRoots(up)}
+	gw := &Gateway{Registry: reg, CA: ca, Auth: StaticAuth{"Bearer t": "p-1"}, UpstreamTLS: upstreamRoots(up)}
 	proxy := httptest.NewServer(gw)
 	t.Cleanup(proxy.Close)
 
@@ -726,7 +717,7 @@ func TestEgressControl_PassthroughNeedsPublicRoots(t *testing.T) {
 		Secret:       []byte("sk-real-secret"),
 		AllowedHosts: []string{"api.provider.example"},
 	}})
-	gw := &Gateway{Registry: reg, CA: ca, Auth: staticAuth{"Bearer t": "p-1"}}
+	gw := &Gateway{Registry: reg, CA: ca, Auth: StaticAuth{"Bearer t": "p-1"}}
 	proxy := httptest.NewServer(gw)
 	t.Cleanup(proxy.Close)
 
@@ -791,7 +782,7 @@ func TestGateway_MisdirectedHostIsRefused(t *testing.T) {
 		Secret:       []byte("sk-realsecret"),
 		AllowedHosts: []string{up.hostIP(t)},
 	}})
-	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer allow": "p-1"})
+	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer allow": "p-1"})
 	client := clientThrough(t, proxy.URL, "Bearer allow", bothRoots(ca, up))
 
 	req, _ := http.NewRequest("GET", up.server.URL+"/echo", nil)

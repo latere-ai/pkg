@@ -35,7 +35,7 @@ const DefaultCACommonName = "Egress CA"
 
 // CA is the gateway's certificate authority. It signs a short-lived leaf
 // certificate for each upstream SNI the gateway terminates TLS for; the
-// workload trusts the CA (the embedder installs CertPEM into the
+// workload trusts the CA (the control plane installs CertPEM into the
 // workload's trust store), so the inner TLS handshake to the gateway
 // validates. The CA private key never leaves the gateway process. Safe for
 // concurrent use.

@@ -167,24 +167,15 @@ func TestSubstitute_HostPortNormalized(t *testing.T) {
 
 func TestNewMap_DropsUnusableEntries(t *testing.T) {
 	m := NewMap([]Entry{
-		{Placeholder: ph(""), Secret: ph("S"), AllowedHosts: []string{"h"}},
-		{Placeholder: ph("cph_nohost"), Secret: ph("S")},
-		{Placeholder: ph("cph_cr"), Secret: ph("a\rb"), AllowedHosts: []string{"h"}},
-		{Placeholder: ph("cph_lf"), Secret: ph("a\nb"), AllowedHosts: []string{"h"}},
-		{Placeholder: ph("cph_ok"), Secret: ph("S"), AllowedHosts: []string{"h"}},
-		// A resolver entry ignores Secret, so a line break there is not a
-		// static-secret injection and is checked at resolve time instead.
-		{Placeholder: ph("cph_dyn"), Secret: ph("x\ny"), AllowedHosts: []string{"h"}, Resolve: staticResolver("t")},
+		{Placeholder: ph(""), Secret: ph("S"), AllowedHosts: []string{"h"}}, // no placeholder
+		{Placeholder: ph("cph_X"), Secret: ph("S"), AllowedHosts: nil},      // no hosts
+		{Placeholder: ph("cph_Y"), Secret: ph("S"), AllowedHosts: []string{"h"}},
 	})
-	var kept []string
-	for _, e := range m.entries {
-		kept = append(kept, e.placeholder)
+	if len(m.entries) != 1 {
+		t.Fatalf("expected 1 usable entry, got %d", len(m.entries))
 	}
-	if got := strings.Join(kept, " "); got != "cph_ok cph_dyn" {
-		t.Errorf("entries kept: %s", got)
-	}
-	if m.Empty() || !NewMap(nil).Empty() {
-		t.Error("a map is empty only when it has no entry")
+	if m.Empty() {
+		t.Error("map with one entry should not be Empty")
 	}
 }
 

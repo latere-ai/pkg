@@ -15,6 +15,51 @@ func staticResolver(secret string) func(context.Context) ([]byte, error) {
 	return func(context.Context) ([]byte, error) { return []byte(secret), nil }
 }
 
+func TestNewMapStrict_ReportsDropped(t *testing.T) {
+	m, dropped := NewMapStrict([]Entry{
+		{Placeholder: ph(""), Secret: ph("S"), AllowedHosts: []string{"h"}},
+		{Placeholder: ph("cph_nohost"), Secret: ph("S")},
+		{Placeholder: ph("cph_cr"), Secret: ph("a\rb"), AllowedHosts: []string{"h"}},
+		{Placeholder: ph("cph_lf"), Secret: ph("a\nb"), AllowedHosts: []string{"h"}},
+		{Placeholder: ph("cph_ok"), Secret: ph("S"), AllowedHosts: []string{"h"}},
+		// A resolver entry ignores Secret, so a line break there is not a
+		// static-secret injection and is checked at resolve time instead.
+		{Placeholder: ph("cph_dyn"), Secret: ph("x\ny"), AllowedHosts: []string{"h"}, Resolve: staticResolver("t")},
+	})
+	if len(m.entries) != 2 {
+		t.Fatalf("usable entries = %d, want 2", len(m.entries))
+	}
+	want := []struct {
+		idx int
+		ph  string
+		err error
+	}{
+		{0, "", ErrEmptyPlaceholder},
+		{1, "cph_nohost", ErrNoAllowedHosts},
+		{2, "cph_cr", ErrSecretLineBreak},
+		{3, "cph_lf", ErrSecretLineBreak},
+	}
+	if len(dropped) != len(want) {
+		t.Fatalf("dropped = %v", dropped)
+	}
+	for i, w := range want {
+		d := dropped[i]
+		if d.Index != w.idx || d.Placeholder != w.ph || !errors.Is(d, w.err) {
+			t.Errorf("dropped[%d] = %+v, want %+v", i, d, w)
+		}
+		if !strings.Contains(d.Error(), w.err.Error()) {
+			t.Errorf("Error() = %q lacks reason", d.Error())
+		}
+	}
+	// NewMap keeps its shape and drops the same entries silently.
+	if got := len(NewMap(nil).entries); got != 0 {
+		t.Errorf("NewMap(nil) entries = %d", got)
+	}
+	if _, dropped := NewMapStrict([]Entry{{Placeholder: ph("cph_ok"), Secret: ph("S"), AllowedHosts: []string{"h"}}}); dropped != nil {
+		t.Errorf("clean input reported dropped = %v", dropped)
+	}
+}
+
 func TestSubstituteValue_SkipsResolverEntries(t *testing.T) {
 	m := mkMap(
 		Entry{Placeholder: ph("cph_static"), Secret: ph("S"), AllowedHosts: []string{"h"}},

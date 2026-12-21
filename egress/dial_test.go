@@ -155,7 +155,7 @@ func TestGateway_DialCarriesEveryUpstreamConnection(t *testing.T) {
 		}
 		reg.Set("p-1", []Entry{{Placeholder: []byte("cph_placeholder"), Secret: []byte("sk-real"), AllowedHosts: []string{scope}}})
 		rec := &recordingDial{}
-		gw := &Gateway{Registry: reg, CA: ca, Auth: staticAuth{"Bearer t": "p-1"}, UpstreamTLS: upstreamRoots(up), Dial: rec.dial}
+		gw := &Gateway{Registry: reg, CA: ca, Auth: StaticAuth{"Bearer t": "p-1"}, UpstreamTLS: upstreamRoots(up), Dial: rec.dial}
 		proxy := httptestServer(t, gw)
 		client := clientThrough(t, proxy, "Bearer t", bothRoots(ca, up))
 		body := doGet(t, client, up.server.URL+"/echo", "Bearer cph_placeholder")
@@ -183,7 +183,7 @@ func TestGateway_PublicDialerRefusesAnInwardUpstream(t *testing.T) {
 			refused []string
 		)
 		gw := &Gateway{
-			Registry: reg, CA: ca, Auth: staticAuth{"Bearer t": "p-1"}, UpstreamTLS: upstreamRoots(up), Dial: PublicDialer(nil),
+			Registry: reg, CA: ca, Auth: StaticAuth{"Bearer t": "p-1"}, UpstreamTLS: upstreamRoots(up), Dial: PublicDialer(nil),
 			Refused: func(principal string, req *http.Request) {
 				mu.Lock()
 				defer mu.Unlock()

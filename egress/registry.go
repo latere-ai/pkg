@@ -6,11 +6,11 @@ package egress
 import "sync"
 
 // Registry is the in-memory store of per-principal substitution maps. The
-// embedder sets a principal's map when its workload starts and when a
-// credential rotates; the egress path looks it up by principal on each
+// control plane pushes a principal's map through the ingest API at create,
+// start, and rotation; the egress path looks it up by principal on each
 // request. The real secrets live only here, in memory, only for live
-// principals: never on disk, never inside the workload. A new process starts
-// with none until the embedder sets them again. Safe for concurrent use.
+// principals: never on disk, never inside the workload. On restart the maps
+// are empty until the control plane pushes again. Safe for concurrent use.
 type Registry struct {
 	mu   sync.RWMutex
 	maps map[string]*Map
