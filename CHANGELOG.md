@@ -61,6 +61,13 @@ under **Removed** or **Changed** with what to do about it.
   `UsageScanner` reported none.
 - **`bridge.SetModel` and `SetModelInFrame` write the model into the frames of
   a Responses API stream**, where it sits inside `response`.
+- **An issuer that is down or slow no longer holds up token checks.** Once the
+  key set of `authkit/jwt` is past its TTL, one check waits for the refresh and
+  the others use the keys at hand; a refresh that failed is tried again after
+  five seconds. They used to queue for one timeout each.
+- **A token signed with a new key is accepted while the key set is being
+  fetched.** The check waits for the fetch that is running instead of answering
+  with an unknown key.
 
 ## v0.117.0 - 2026-11-16
 

@@ -184,7 +184,9 @@
 // Public keys are fetched from the JWKS endpoint and cached for
 // [Config.CacheTTL] (default 5 minutes). On a fetch error the validator falls
 // back to stale cached keys, so a transient auth-service outage does not break
-// verification for a key already seen.
+// verification for a key already seen. One validation at a time waits for a
+// fetch while the others go on with the keys at hand, and a fetch that failed
+// is tried again after a few seconds.
 //
 // [Validator.Warm] reads every configured issuer's key set once, for a
 // process that wants the fetch paid at start-up rather than by the first
@@ -1113,6 +1115,22 @@ func (k jwkEntry) verifies(alg string, digest, sig []byte) bool {
 // endpoint.
 const minForcedRefreshInterval = 15 * time.Second
 
+// refreshBackoff is how long a set that is past its TTL is served as it is
+// after a fetch of it failed. It keeps an outage of the issuer from adding a
+// fetch, and its timeout, to every validation.
+const refreshBackoff = 5 * time.Second
+
+// errFetchAborted is what a waiting validation gets when the fetch it waited
+// for ended without an outcome.
+var errFetchAborted = errors.New("authkit/jwt: the JWKS fetch did not complete")
+
+// jwksFetch is one read of the JWKS. keys and err are set before done closes.
+type jwksFetch struct {
+	done chan struct{}
+	keys []jwkEntry
+	err  error
+}
+
 type jwksCache struct {
 	// url is the JWKS endpoint. Empty when the set was given an issuer to
 	// discover it from; the first fetch then resolves it and keeps it.
@@ -1124,10 +1142,11 @@ type jwksCache struct {
 	// then reads the package clock, like everything else here.
 	clock      func() time.Time
 	get        func(string) (*http.Response, error)
-	mu         sync.Mutex // guards cachedAt, lastForced, keys; never held across I/O
-	fetchMu    sync.Mutex // serializes JWKS fetches so only one goroutine hits the network
+	mu         sync.Mutex // guards url and everything below; never held across I/O
 	cachedAt   time.Time
 	lastForced time.Time
+	retryAt    time.Time  // no fetch of a stale set before this, after one that failed
+	fetch      *jwksFetch // the fetch that is running, nil when none is
 	keys       []jwkEntry
 }
 
@@ -1147,77 +1166,115 @@ func (c *jwksCache) getKeys() ([]jwkEntry, error) {
 // getKeysForKid returns the cached JWKS but, when no cached key matches kid,
 // forces a single TTL-bypassing refetch (rate-limited by
 // minForcedRefreshInterval) so a freshly rotated signing key is picked up
-// without waiting out the whole CacheTTL.
+// without waiting out the whole CacheTTL. A miss while a fetch is running waits
+// for that one: it may well be the fetch that brings the key.
 func (c *jwksCache) getKeysForKid(kid string) ([]jwkEntry, error) {
 	keys, err := c.load(false)
 	if err != nil {
 		return keys, err
 	}
-	if kid == "" || slices.ContainsFunc(keys, func(k jwkEntry) bool { return k.kid == kid }) {
+	known := func(k jwkEntry) bool { return k.kid == kid }
+	if kid == "" || slices.ContainsFunc(keys, known) {
 		return keys, nil
 	}
 
 	// Claim the forced-refresh window atomically: a flood of unknown-kid tokens
 	// triggers at most one refetch per minForcedRefreshInterval.
 	c.mu.Lock()
-	if c.now().Sub(c.lastForced) < minForcedRefreshInterval {
-		c.mu.Unlock()
-		return keys, nil
+	if slices.ContainsFunc(c.keys, known) { // a fetch ended since load looked
+		defer c.mu.Unlock()
+		return c.keys, nil
 	}
-	c.lastForced = c.now()
+	if c.fetch == nil {
+		if c.now().Sub(c.lastForced) < minForcedRefreshInterval {
+			c.mu.Unlock()
+			return keys, nil
+		}
+		c.lastForced = c.now()
+	}
 	c.mu.Unlock()
 
 	return c.load(true)
 }
 
-// load returns the cached JWKS, fetching from the network only when the cache
-// is stale (or force is set). The blocking HTTP fetch runs WITHOUT c.mu held —
-// fetchMu serializes fetchers instead — so a concurrent validation whose kid is
-// already cached is served from the fast path rather than blocking behind the
-// round-trip. The stale-on-error fallback is preserved: any fetch/parse failure
-// (or an empty key set) returns the previously cached keys when present.
-func (c *jwksCache) load(force bool) ([]jwkEntry, error) {
-	if keys, ok := c.freshKeys(force); ok {
-		return keys, nil
+// load returns the cached JWKS, fetching only when the cache is stale (or
+// force is set). One goroutine fetches at a time and never under c.mu. While
+// it does, and for refreshBackoff after a fetch that failed, everyone else is
+// answered from the cached keys, so an issuer that hangs costs one validation
+// the wait and not all of them. A caller that cannot be answered from the
+// cache, because it is empty or because force asks past it, waits for the
+// fetch that is running and shares its outcome.
+//
+// A fetch that fails, or that yields no usable key, returns the cached keys
+// when there are any.
+func (c *jwksCache) load(force bool) (keys []jwkEntry, err error) {
+	c.mu.Lock()
+	if !force && len(c.keys) > 0 {
+		now := c.now()
+		if c.fetch != nil || now.Sub(c.cachedAt) < c.ttl || now.Before(c.retryAt) {
+			defer c.mu.Unlock()
+			return c.keys, nil
+		}
 	}
-
-	// Only one goroutine fetches at a time; the rest wait here, not on c.mu.
-	c.fetchMu.Lock()
-	defer c.fetchMu.Unlock()
-
-	// A fetch we queued behind may have refreshed the cache while we waited.
-	if keys, ok := c.freshKeys(force); ok {
-		return keys, nil
+	if f := c.fetch; f != nil {
+		c.mu.Unlock()
+		<-f.done
+		return f.keys, f.err
 	}
+	f := &jwksFetch{done: make(chan struct{}), err: errFetchAborted}
+	c.fetch = f
+	c.mu.Unlock()
 
+	defer func() {
+		c.mu.Lock()
+		if f.err == nil && len(f.keys) > 0 {
+			c.keys, c.cachedAt = f.keys, c.now()
+		} else {
+			c.retryAt = c.now().Add(refreshBackoff)
+			if len(c.keys) > 0 {
+				f.keys, f.err = c.keys, nil
+			}
+		}
+		c.fetch = nil
+		c.mu.Unlock()
+		close(f.done)
+		keys, err = f.keys, f.err
+	}()
+	f.keys, f.err = c.fetchKeys()
+	return f.keys, f.err
+}
+
+// fetchKeys reads the JWKS from the network. The set is empty when the
+// document held no key this package can use.
+func (c *jwksCache) fetchKeys() ([]jwkEntry, error) {
 	get := c.get
 	if get == nil {
 		get = httpGet
 	}
 	url, err := c.resolve(get)
 	if err != nil {
-		return c.cachedOr(err)
+		return nil, err
 	}
 	resp, err := get(url)
 	if err != nil {
-		return c.cachedOr(err)
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return c.cachedOr(fmt.Errorf("authkit/jwt: JWKS status %d", resp.StatusCode))
+		return nil, fmt.Errorf("authkit/jwt: JWKS status %d", resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return c.cachedOr(err)
+		return nil, err
 	}
 
 	var jwks struct {
 		Keys []jwkRaw `json:"keys"`
 	}
 	if err := json.Unmarshal(body, &jwks, foreignJSON); err != nil {
-		return c.cachedOr(err)
+		return nil, err
 	}
 
 	var keys []jwkEntry
@@ -1241,28 +1298,12 @@ func (c *jwksCache) load(force bool) ([]jwkEntry, error) {
 		}
 		keys = append(keys, e)
 	}
-
-	if len(keys) == 0 {
-		// A well-formed 200 that yields no usable keys must not discard a
-		// still-valid cache: keep serving the cache and leave cachedAt untouched
-		// so the next request retries (mirrors the error-path fallback).
-		if cached, _ := c.cachedOr(nil); len(cached) > 0 {
-			return cached, nil
-		}
-		return keys, nil
-	}
-
-	c.mu.Lock()
-	c.keys = keys
-	c.cachedAt = c.now()
-	c.mu.Unlock()
 	return keys, nil
 }
 
 // resolve is the JWKS endpoint of this set: the configured one, or the
 // "jwks_uri" of the issuer's discovery document, read once and kept. It
-// runs under fetchMu, so one goroutine discovers and the rest read what it
-// found.
+// runs inside the one fetch there is at a time.
 func (c *jwksCache) resolve(get func(string) (*http.Response, error)) (string, error) {
 	c.mu.Lock()
 	url := c.url
@@ -1309,28 +1350,6 @@ func (c *jwksCache) resolve(get func(string) (*http.Response, error)) (string, e
 	c.url = doc.JWKSURI
 	c.mu.Unlock()
 	return doc.JWKSURI, nil
-}
-
-// freshKeys returns the cached keys when they are still within TTL and force is
-// not set; ok is false when a fetch is required. Held briefly under c.mu.
-func (c *jwksCache) freshKeys(force bool) ([]jwkEntry, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !force && c.now().Sub(c.cachedAt) < c.ttl && len(c.keys) > 0 {
-		return c.keys, true
-	}
-	return nil, false
-}
-
-// cachedOr returns the cached keys when present (the stale-on-error fallback),
-// otherwise the supplied error. Held briefly under c.mu.
-func (c *jwksCache) cachedOr(err error) ([]jwkEntry, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.keys) > 0 {
-		return c.keys, nil
-	}
-	return nil, err
 }
 
 type jwkRaw struct {
