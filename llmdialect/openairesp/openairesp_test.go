@@ -250,6 +250,9 @@ func TestEncodeResponseUsageCountsCacheWrites(t *testing.T) {
 	if usage["input_tokens"] != 10000.0 || usage["total_tokens"] != 10005.0 {
 		t.Fatalf("usage = %v, want 10000 input tokens and 10005 in all", usage)
 	}
+	if got := usage["input_tokens_details"].(map[string]any)["cache_write_tokens"]; got != 9000.0 {
+		t.Fatalf("cache_write_tokens = %v, want 9000", got)
+	}
 }
 
 func TestEncodeResponseIncomplete(t *testing.T) {

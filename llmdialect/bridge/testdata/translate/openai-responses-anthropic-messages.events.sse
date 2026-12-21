@@ -20,5 +20,5 @@ event: response.output_item.done
 data: {"item":{"content":[{"annotations":[],"logprobs":[],"text":"hi","type":"output_text"}],"id":"msg_0","role":"assistant","status":"completed","type":"message"},"output_index":0,"sequence_number":6,"type":"response.output_item.done"}
 
 event: response.completed
-data: {"response":{"created_at":0,"id":"resp_msg_1","incomplete_details":null,"model":"shown-model","object":"response","output":[{"content":[{"annotations":[],"logprobs":[],"text":"hi","type":"output_text"}],"id":"msg_0","role":"assistant","status":"completed","type":"message"}],"status":"completed","usage":{"input_tokens":16,"input_tokens_details":{"cached_tokens":1},"output_tokens":4,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":20}},"sequence_number":7,"type":"response.completed"}
+data: {"response":{"created_at":0,"id":"resp_msg_1","incomplete_details":null,"model":"shown-model","object":"response","output":[{"content":[{"annotations":[],"logprobs":[],"text":"hi","type":"output_text"}],"id":"msg_0","role":"assistant","status":"completed","type":"message"}],"status":"completed","usage":{"input_tokens":16,"input_tokens_details":{"cache_write_tokens":5,"cached_tokens":1},"output_tokens":4,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":20}},"sequence_number":7,"type":"response.completed"}
 

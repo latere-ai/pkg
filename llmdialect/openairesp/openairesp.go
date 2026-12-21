@@ -502,21 +502,23 @@ func buildOutput(id string, blocks []ir.Block, probs []ir.TokenLogProb) ([]any, 
 }
 
 // encodeUsage renders IR usage in the Responses shape: input_tokens
-// includes cache reads and cache writes, with the cached share in
-// input_tokens_details.
-// An unreported cache read count is written as 0: this wire always
-// carries the member, and its readers take 0 as the value for a call
-// that read no cache.
+// includes cache reads and cache writes, with the share of each in
+// input_tokens_details. An unreported cache read count is written as 0:
+// this wire always carries the member, and its readers take 0 as the
+// value for a call that read no cache. A cache write count is written
+// as OpenRouter's cache_write_tokens when the upstream reported one.
 func encodeUsage(u ir.Usage) map[string]any {
-	cached := deref(u.CacheReadInputTokens)
-	in := u.InputTokens + cached + deref(u.CacheWriteInputTokens)
+	cached, written := deref(u.CacheReadInputTokens), deref(u.CacheWriteInputTokens)
+	in := u.InputTokens + cached + written
+	details := map[string]any{"cached_tokens": cached}
+	if u.CacheWriteInputTokens != nil {
+		details["cache_write_tokens"] = written
+	}
 	return map[string]any{
-		"input_tokens":  in,
-		"output_tokens": u.OutputTokens,
-		"total_tokens":  in + u.OutputTokens,
-		"input_tokens_details": map[string]any{
-			"cached_tokens": cached,
-		},
+		"input_tokens":         in,
+		"output_tokens":        u.OutputTokens,
+		"total_tokens":         in + u.OutputTokens,
+		"input_tokens_details": details,
 		"output_tokens_details": map[string]any{
 			"reasoning_tokens": u.ReasoningTokens,
 		},

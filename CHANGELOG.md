@@ -109,7 +109,9 @@ under **Removed** or **Changed** with what to do about it.
   UTF-8.** The replacement character takes their place. Such an answer was a
   plain-text 500.
 - **Usage in the Responses API's shape counts cache writes** in
-  `input_tokens` and `total_tokens`, as the Chat Completions shape does.
+  `input_tokens` and `total_tokens`, and names them in
+  `input_tokens_details.cache_write_tokens`, as the Chat Completions shape
+  does.
 - **An insert into a full `cache.TTLCache` costs the same at any size.** It
   looks at a few entries for an expired one before it evicts the least
   recently used, where it went through the whole map.
