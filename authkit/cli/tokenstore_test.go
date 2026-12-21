@@ -223,7 +223,7 @@ func TestFileTokenStore_SaveRenameFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".token-") {
+		if e.Name() != "token.json" {
 			t.Fatalf("temp file %s left behind", e.Name())
 		}
 	}

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/oauth2"
+
+	"latere.ai/x/pkg/atomicfile"
 )
 
 // TokenStore persists an OAuth2 token between CLI / desktop process runs.
@@ -78,34 +80,9 @@ func (s *FileTokenStore) Save(t *oauth2.Token) error {
 	if err != nil {
 		return fmt.Errorf("authkit/cli: marshal token: %w", err)
 	}
-	// Write to a sibling tempfile then rename for atomicity. Avoids
-	// truncating the existing file on a partial write.
-	tmp, err := os.CreateTemp(filepath.Dir(s.Path), ".token-*.tmp")
-	if err != nil {
-		return fmt.Errorf("authkit/cli: create temp token: %w", err)
+	if err := atomicfile.Write(s.Path, data, 0o600); err != nil {
+		return fmt.Errorf("authkit/cli: write token: %w", err)
 	}
-	tmpPath := tmp.Name()
-	cleaned := false
-	defer func() {
-		if !cleaned {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("authkit/cli: chmod temp token: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("authkit/cli: write temp token: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("authkit/cli: close temp token: %w", err)
-	}
-	if err := os.Rename(tmpPath, s.Path); err != nil {
-		return fmt.Errorf("authkit/cli: rename token: %w", err)
-	}
-	cleaned = true
 	return nil
 }
 
