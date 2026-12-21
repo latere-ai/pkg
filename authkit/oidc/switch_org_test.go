@@ -29,7 +29,7 @@ func claimsJWT(t *testing.T, claims map[string]any) string {
 
 // switchOrgIssuer answers the refresh-token grant with a token in the org the
 // request named, and records the form it received.
-func switchOrgIssuer(t *testing.T, got *map[string][]string, status int) *httptest.Server {
+func switchOrgIssuer(t *testing.T, got *map[string][]string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/token" {
@@ -44,11 +44,6 @@ func switchOrgIssuer(t *testing.T, got *map[string][]string, status int) *httpte
 			form["basic"] = []string{user, pass}
 		}
 		*got = form
-		if status != http.StatusOK {
-			w.WriteHeader(status)
-			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
-			return
-		}
 		roles := []string{}
 		if r.PostForm.Get("org_id") != "" {
 			roles = []string{"member"}
@@ -69,7 +64,7 @@ func switchOrgIssuer(t *testing.T, got *map[string][]string, status int) *httpte
 
 func TestSwitchOrgMovesTheSessionIntoTheOrg(t *testing.T) {
 	var form map[string][]string
-	srv := switchOrgIssuer(t, &form, http.StatusOK)
+	srv := switchOrgIssuer(t, &form)
 	c := New(Config{AuthURL: srv.URL, ClientID: "platform-web"})
 	sess := &Session{AccessToken: "old", RefreshToken: "rt-1", User: User{Name: "Ada"}}
 
@@ -100,7 +95,7 @@ func TestSwitchOrgMovesTheSessionIntoTheOrg(t *testing.T) {
 
 func TestSwitchOrgToPersonalSendsAnEmptyOrg(t *testing.T) {
 	var form map[string][]string
-	srv := switchOrgIssuer(t, &form, http.StatusOK)
+	srv := switchOrgIssuer(t, &form)
 	c := New(Config{AuthURL: srv.URL, ClientID: "cid", ClientSecret: "sec"})
 	next, err := c.SwitchOrg(context.Background(), &Session{RefreshToken: "rt"}, "")
 	if err != nil {
@@ -121,14 +116,44 @@ func TestSwitchOrgToPersonalSendsAnEmptyOrg(t *testing.T) {
 	}
 }
 
-func TestSwitchOrgRefusalLeavesTheSession(t *testing.T) {
-	var form map[string][]string
-	srv := switchOrgIssuer(t, &form, http.StatusBadRequest)
-	c := New(Config{AuthURL: srv.URL, ClientID: "cid"})
-	if _, err := c.SwitchOrg(context.Background(), &Session{RefreshToken: "rt"}, "not-mine"); !errors.Is(err, ErrSwitchOrgRefused) {
-		t.Fatalf("err = %v, want ErrSwitchOrgRefused", err)
+// TestSwitchOrgSaysWhatAFailureMeans: only the issuer's word that the person
+// is not a member is a refusal of the switch. A dead sign-in is an ended
+// session, and an issuer in trouble says nothing about either.
+func TestSwitchOrgSaysWhatAFailureMeans(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		body     string
+		sentinel error
+	}{
+		{"not a member", 400, `{"error":"invalid_grant","message":"not a member of org org-1"}`, ErrSwitchOrgRefused},
+		{"the refresh token is spent", 400, `{"error":"invalid_grant","error_description":"The provided authorization grant is invalid."}`, ErrSessionExpired},
+		{"the account is gone", 400, `{"error":"invalid_grant","message":"principal no longer exists"}`, ErrSessionExpired},
+		{"a refusal without a reason", 400, `{"error":"invalid_grant"}`, ErrSessionExpired},
+		{"the client is unknown", 401, `{"error":"invalid_client"}`, nil},
+		{"rate limited", 429, `{"error":"rate_limited","message":"Too many requests."}`, nil},
+		{"the issuer fails", 500, `{"error":"server_error"}`, nil},
+		{"a gateway answers", 502, `<html>Bad Gateway</html>`, nil},
 	}
-	if _, err := c.SwitchOrg(context.Background(), &Session{}, "org"); err == nil {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			next, err := New(Config{AuthURL: srv.URL, ClientID: "cid"}).SwitchOrg(context.Background(), &Session{RefreshToken: "rt"}, "org-1")
+			if err == nil || next != nil {
+				t.Fatalf("SwitchOrg = %v %v, want an error alone", next, err)
+			}
+			for _, sentinel := range []error{ErrSwitchOrgRefused, ErrSessionExpired} {
+				if got, want := errors.Is(err, sentinel), sentinel == tc.sentinel; got != want {
+					t.Errorf("errors.Is(%q, %q) = %v, want %v", err, sentinel, got, want)
+				}
+			}
+		})
+	}
+	if _, err := New(Config{ClientID: "cid"}).SwitchOrg(context.Background(), &Session{}, "org"); err == nil {
 		t.Fatal("a session with no refresh token was switched")
 	}
 }

@@ -4,6 +4,7 @@
 package oidc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -13,19 +14,31 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"golang.org/x/oauth2"
 )
 
-// ErrSwitchOrgRefused is the issuer refusing a context switch: the person is
-// not a member of the organization, the refresh token is no longer valid, or
-// the client may not switch. The session is unchanged.
+// ErrSwitchOrgRefused is the issuer refusing a context switch because the
+// person is not a member of the organization. The session is unchanged and
+// still good.
 var ErrSwitchOrgRefused = errors.New("oidc: the issuer refused the context switch")
+
+// notAMember is what the issuer writes, before the organization's id, in the
+// description of the invalid_grant it answers a switch into an organization
+// the person is not in. The same code answers a refresh token that is spent
+// or revoked, so this text is all that tells the two apart: auth writes it in
+// its token handler and holds it with a test of its own.
+const notAMember = "not a member of org"
 
 // SwitchOrg moves sess into another context without a second sign-in: it
 // spends sess's refresh token with the org_id parameter the latere issuer
 // honors on the refresh-token grant, and answers the session that results.
 // orgID is the organization to act in, and "" is the personal context. The
 // issuer checks the membership; a refusal is [ErrSwitchOrgRefused] and sess
-// is left as it was.
+// is left as it was. An issuer that no longer takes the refresh token has
+// ended the sign-in, which wraps [ErrSessionExpired]. Any other answer, a
+// server error and a rate limit included, wraps neither: it says nothing
+// about the person, and the switch can be tried again.
 //
 // The answer carries the new access token, its expiry, the rotated refresh
 // token when the issuer rotated it, and the organization and roles the new
@@ -69,7 +82,7 @@ func (c *Client) SwitchOrg(ctx context.Context, sess *Session, orgID string) (*S
 		return nil, fmt.Errorf("oidc: switch org: read the answer: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: status %d", ErrSwitchOrgRefused, resp.StatusCode)
+		return nil, switchOrgError(resp, body)
 	}
 	var tok struct {
 		AccessToken  string `json:"access_token"`
@@ -103,4 +116,28 @@ func (c *Client) SwitchOrg(ctx context.Context, sess *Session, orgID string) (*S
 	next.User.OrgID = claims.OrgID
 	next.User.Roles = append([]string{}, claims.Roles...)
 	return &next, nil
+}
+
+// switchOrgError is what an answer other than 200 to a switch means. A dead
+// sign-in carries the *oauth2.RetrieveError a refused refresh carries.
+func switchOrgError(resp *http.Response, body []byte) error {
+	var answer struct {
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
+		Message     string `json:"message"` // auth's own refusals
+	}
+	if err := json.Unmarshal(body, &answer, foreignJSON); err != nil {
+		return fmt.Errorf("oidc: switch org: the issuer answered %d without an error document: %w", resp.StatusCode, err)
+	}
+	description := cmp.Or(answer.Description, answer.Message)
+	switch {
+	case answer.Error != "invalid_grant":
+		return fmt.Errorf("oidc: switch org: the issuer answered %d %s", resp.StatusCode, answer.Error)
+	case strings.Contains(description, notAMember):
+		return ErrSwitchOrgRefused
+	default:
+		return fmt.Errorf("%w: the issuer refused the refresh: %w", ErrSessionExpired, &oauth2.RetrieveError{
+			Response: resp, Body: body, ErrorCode: answer.Error, ErrorDescription: description,
+		})
+	}
 }

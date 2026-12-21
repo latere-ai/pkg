@@ -35,6 +35,11 @@ under **Removed** or **Changed** with what to do about it.
   Input counts the tokens Gemini's own tools added to the prompt.
 - A translated answer whose usage is all zeros counts as one that reported
   none.
+- **`oidc.ErrSwitchOrgRefused` means only that the person is not a member of the
+  organization.** `SwitchOrg` answered it for every failure, an issuer that was
+  down included. A refresh token the issuer no longer takes now wraps
+  `ErrSessionExpired`, and any other failure wraps neither, so a caller can
+  say that the switch can be tried again.
 
 ### Fixed
 
