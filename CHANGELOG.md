@@ -27,6 +27,9 @@ under **Removed** or **Changed** with what to do about it.
   `tokencount.Bytes` is the measure behind it.
 - **`ratelimit.Buckets.Peek`** answers what `Allow` would without taking a
   token, for a caller that charges only some outcomes.
+- **`s3.ListResult.Next`** answers the `StartAfter` of the next page, and
+  nothing after the last. It holds for a listing with a delimiter, where a page
+  can end in an object or in a prefix.
 
 ### Changed
 

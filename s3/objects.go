@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"latere.ai/x/pkg/retry"
 )
@@ -33,9 +34,9 @@ type Object struct {
 type ListOptions struct {
 	// Prefix restricts the listing to keys that start with it.
 	Prefix string
-	// StartAfter continues a listing after this key. Pagination is the
-	// last key of the previous page, which every provider orders the
-	// same way; the continuation token is not used.
+	// StartAfter continues a listing after this key, which every provider
+	// orders the same way: [ListResult.Next] of the page before. The
+	// continuation token is not used.
 	StartAfter string
 	// MaxKeys bounds the page. The provider's own limit, 1000, applies
 	// when zero.
@@ -45,13 +46,42 @@ type ListOptions struct {
 	Delimiter string
 }
 
-// ListResult is one page of a listing. When Truncated, the next page
-// starts after the last key of Objects, or of Prefixes when Objects is
-// empty.
+// ListResult is one page of a listing. When Truncated, [ListResult.Next]
+// is where the next one starts.
 type ListResult struct {
 	Objects   []Object
 	Prefixes  []string
 	Truncated bool
+}
+
+// Next is the StartAfter of the page after this one, and "" when this is
+// the last:
+//
+//	for {
+//		page, err := c.ListObjects(ctx, opts)
+//		// use page
+//		if opts.StartAfter = page.Next(); opts.StartAfter == "" {
+//			break
+//		}
+//	}
+//
+// It is the last entry of the page, an object or a prefix. After a prefix
+// the listing goes on behind every key the prefix stands for, since a store
+// that compares whole keys would otherwise list the prefix again: U+10FFFF
+// is the last character there is, so the prefix followed by it sorts after
+// those keys and before any other.
+func (r ListResult) Next() string {
+	if !r.Truncated {
+		return ""
+	}
+	last := ""
+	if n := len(r.Objects); n > 0 {
+		last = r.Objects[n-1].Key
+	}
+	if n := len(r.Prefixes); n > 0 && r.Prefixes[n-1] > last {
+		last = r.Prefixes[n-1] + string(utf8.MaxRune)
+	}
+	return last
 }
 
 // PutObject writes key unconditionally and returns the ETag.

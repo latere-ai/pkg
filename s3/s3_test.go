@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -402,6 +403,46 @@ func TestErrorsWithoutAnXMLBody(t *testing.T) {
 		s3.WithRetry(retry.Policy{MaxAttempts: 2, Base: time.Nanosecond, Max: time.Nanosecond}))
 	if _, err := c.HeadObject(context.Background(), "k"); err == nil || !strings.Contains(err.Error(), "after 2 attempts") {
 		t.Fatalf("unreachable endpoint: %v", err)
+	}
+}
+
+// TestNextGoesThroughAListingOnce pages through objects and prefixes that
+// alternate, at every page size: each entry comes once, a key beside a
+// prefix that sorts right behind it included.
+func TestNextGoesThroughAListingOnce(t *testing.T) {
+	srv := s3test.New(t, "b")
+	for _, key := range []string{"r/a", "r/a/1", "r/a/~", "r/a/\u00e9", "r/a0", "r/b/1", "r/b/2/3", "r/c", "r/\u65e5/1", "r/\u65e5/2", "s"} {
+		srv.Put(key, nil)
+	}
+	c := srv.Client(true)
+	for size := 1; size <= 8; size++ {
+		for _, tc := range []struct{ delimiter, want string }{
+			{"/", "r/a r/a/ r/a0 r/b/ r/c r/\u65e5/"},
+			{"", "r/a r/a/1 r/a/~ r/a/\u00e9 r/a0 r/b/1 r/b/2/3 r/c r/\u65e5/1 r/\u65e5/2"},
+		} {
+			var got []string
+			opts := s3.ListOptions{Prefix: "r/", Delimiter: tc.delimiter, MaxKeys: size}
+			for len(got) < 20 {
+				page, err := c.ListObjects(context.Background(), opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, o := range page.Objects {
+					got = append(got, o.Key)
+				}
+				got = append(got, page.Prefixes...)
+				if opts.StartAfter = page.Next(); opts.StartAfter == "" {
+					break
+				}
+			}
+			slices.Sort(got)
+			if s := strings.Join(got, " "); s != tc.want {
+				t.Errorf("pages of %d by %q: %s, want %s", size, tc.delimiter, s, tc.want)
+			}
+		}
+	}
+	if next := (s3.ListResult{Truncated: true}).Next(); next != "" {
+		t.Errorf("a page with no entry goes on after %q", next)
 	}
 }
 
