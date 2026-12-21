@@ -427,9 +427,24 @@ func (e *egress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(response.StatusCode)
-	// A copy cut short is the stage's or the destination's connection
-	// ending; there is no one left to tell.
-	_, _ = io.Copy(w, response.Body)
+	// A body cut short is the destination breaking off or the stage's client
+	// leaving. The status is out by then, so ending the connection is what
+	// tells a client that is still there.
+	if _, err := io.Copy(flushWriter{w}, response.Body); err != nil {
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// flushWriter sends each write on at once, so that a streamed answer reaches
+// the stage as the destination writes it.
+type flushWriter struct{ http.ResponseWriter }
+
+func (w flushWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	if err != nil {
+		return n, err
+	}
+	return n, http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 // tunnel connects a CONNECT to its target and splices the two connections.

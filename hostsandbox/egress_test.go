@@ -186,6 +186,44 @@ func TestEgressForwardsAPlainRequest(t *testing.T) {
 	}
 }
 
+// TestEgressPassesAPlainAnswerOnAsItComes checks that an answer over plain
+// HTTP reaches the client as the destination writes it, and that one the
+// destination broke off is an error to the client and not a short body.
+func TestEgressPassesAPlainAnswerOnAsItComes(t *testing.T) {
+	read := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "data: one\n\n")
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case <-read:
+		case <-r.Context().Done():
+		}
+		panic(http.ErrAbortHandler)
+	}))
+	t.Cleanup(upstream.Close)
+	address, _ := proxyTo(t, []string{"allowed.test"}, upstream.Listener.Addr().String())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://allowed.test/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := throughProxy(t, "http://"+address).Do(request)
+	if err != nil {
+		t.Fatalf("no answer while the stream was open: %v", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	event := make([]byte, len("data: one\n\n"))
+	if _, err := io.ReadFull(response.Body, event); err != nil || string(event) != "data: one\n\n" {
+		t.Fatalf("the first event = %q, %v", event, err)
+	}
+	close(read)
+	if rest, err := io.ReadAll(response.Body); err == nil {
+		t.Fatalf("an answer broken off read as whole: %q", rest)
+	}
+}
+
 // TestEgressRefusesARequestThatIsNotForAProxy checks that a request in
 // origin form, as for a web server, is refused.
 func TestEgressRefusesARequestThatIsNotForAProxy(t *testing.T) {

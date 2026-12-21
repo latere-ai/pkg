@@ -98,6 +98,9 @@ under **Removed** or **Changed** with what to do about it.
   delivered as text and the stop reason is `refusal`, from a Chat Completions
   stream and from the Responses API whole and streamed, where a filtered
   answer counts as one too. The answer used to look empty and complete.
+- **The local sandbox's proxy passes a plain HTTP answer on as it comes.** An
+  event stream reaches the stage event by event, and an answer the
+  destination broke off is an error to the client instead of a short body.
 
 ## v0.117.0 - 2026-11-16
 
