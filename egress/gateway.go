@@ -27,21 +27,9 @@ import (
 const DefaultRealm = "egress"
 
 // Authenticator maps a CONNECT request's Proxy-Authorization header to a
-// principal. The production implementation verifies a per-workload JWT
-// against the issuer's JWKS ([TokenAuth]); tests use a static map. Returning
-// ok=false yields a 407.
+// principal. Returning ok=false yields a 407.
 type Authenticator interface {
 	Authenticate(proxyAuthorization string) (principal string, ok bool)
-}
-
-// StaticAuth is a trivial Authenticator for tests and local runs: it maps a full
-// Proxy-Authorization header value to a principal.
-type StaticAuth map[string]string
-
-// Authenticate implements Authenticator.
-func (s StaticAuth) Authenticate(h string) (string, bool) {
-	id, ok := s[strings.TrimSpace(h)]
-	return id, ok
 }
 
 // Gateway is the TLS-terminating egress substitution proxy. It accepts HTTPS
@@ -57,8 +45,8 @@ type Gateway struct {
 	// tests point RootCAs at a test upstream's CA.
 	UpstreamTLS *tls.Config
 	// BlockLoopbackTargets refuses CONNECT to the gateway's own loopback so an
-	// authenticated workload cannot tunnel to in-process listeners (e.g. the
-	// ingest API) on a path the network policy and any sidecar never see. The
+	// authenticated workload cannot tunnel to in-process listeners on a path
+	// the network policy and any sidecar never see. The
 	// production binary sets it; it defaults off so embedders and tests that
 	// colocate upstreams on loopback keep working.
 	BlockLoopbackTargets bool
@@ -139,8 +127,8 @@ func (g *Gateway) handleConnect(w http.ResponseWriter, r *http.Request) {
 	host := hostOnly(r.Host)
 	// Reject CONNECT to the gateway's own loopback interface. Such a target would
 	// dial from inside the gateway's own network namespace, bypassing any
-	// sidecar and network policy, and could tunnel straight to the in-process
-	// ingest API (a server-side request forgery onto PUT/DELETE /internal/maps).
+	// sidecar and network policy, and could tunnel straight to an in-process
+	// listener.
 	if g.BlockLoopbackTargets && isLoopbackTarget(host) {
 		http.Error(w, "egress gateway: loopback target not allowed", http.StatusForbidden)
 		return

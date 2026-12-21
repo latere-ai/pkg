@@ -9,7 +9,7 @@
 // The package is layered so a front door can be built on the core without
 // the CONNECT proxy:
 //
-//   - [Map], [NewMap], [NewMapStrict], [Map.SubstituteValue],
+//   - [Map], [NewMap], [Map.SubstituteValue],
 //     [Map.SubstituteValueContext], [Map.HostHasSecret],
 //     [SubstituteHTTPRequest] and [SubstituteHTTPRequestContext] are the pure
 //     substitution engine. They have no network, TLS, or platform dependency,
@@ -18,14 +18,10 @@
 //     [Entry.Resolve] that mints and caches an OAuth 2.0 access token. It is
 //     the only piece of the engine that talks to the network, and only to
 //     the token endpoint the entry names.
-//   - [Registry] holds one [Map] per principal, and [IngestHandler] is the
-//     control-plane API that fills it; [Client] is the matching caller.
-//   - [MintPlaceholder] and [IsPlaceholder] define the placeholder shape.
-//   - [TokenAuth] verifies a principal's JWT presented as proxy credentials.
-//     That token is a workload credential, so its "exp" bounds it and its
-//     age does not: a workload whose plane re-mints on its own schedule is
-//     not refused for presenting a token issued days ago.
-//   - [Gateway] and [CA] are the TLS-terminating CONNECT proxy on top.
+//   - [Registry] holds one [Map] per principal.
+//   - Package placeholder mints a placeholder and recognizes one.
+//   - [Gateway] and [CA] are the TLS-terminating CONNECT proxy on top. The
+//     embedder's [Authenticator] says which principal a tunnel belongs to.
 //
 // The security property is destination scoping: a placeholder is replaced
 // with its secret if and only if the destination host matches that entry's
@@ -96,31 +92,10 @@ type Entry struct {
 	SubstituteBody bool
 }
 
-// Reasons [NewMapStrict] drops an entry.
-var (
-	ErrEmptyPlaceholder = errors.New("egress: empty placeholder")
-	ErrNoAllowedHosts   = errors.New("egress: no allowed hosts")
-	// ErrSecretLineBreak marks a secret containing CR or LF. Such a secret
-	// written into a header value would end the header and let the rest of
-	// the secret be parsed as new headers, so the engine refuses it.
-	ErrSecretLineBreak = errors.New("egress: secret contains CR or LF")
-)
-
-// DroppedEntry is one entry [NewMapStrict] refused, with the input index it
-// sat at and the reason. Placeholder is echoed because it is opaque; the
-// secret is not.
-type DroppedEntry struct {
-	Index       int
-	Placeholder string
-	Err         error
-}
-
-func (d DroppedEntry) Error() string {
-	return fmt.Sprintf("entry %d (%s): %v", d.Index, d.Placeholder, d.Err)
-}
-
-// Unwrap returns the reason, so errors.Is(d, ErrSecretLineBreak) works.
-func (d DroppedEntry) Unwrap() error { return d.Err }
+// ErrSecretLineBreak marks a resolved secret containing CR or LF. Such a
+// secret written into a header value would end the header and let the rest of
+// the secret be parsed as new headers, so the engine refuses it.
+var ErrSecretLineBreak = errors.New("egress: secret contains CR or LF")
 
 // Map is one principal's substitution table. Construct it with [NewMap]; the
 // zero value is an empty (no-op) map. It is read-only after construction and
@@ -142,43 +117,28 @@ type compiledEntry struct {
 // dropped: a placeholder that can never be scoped to a destination would be a
 // footgun, a line break in a header value is an injection, and the store
 // that owns the credentials should already reject such entries at write
-// time. This is defense in depth. [NewMapStrict] reports what was dropped.
+// time. This is defense in depth.
 func NewMap(entries []Entry) *Map {
-	m, _ := NewMapStrict(entries)
-	return m
-}
-
-// NewMapStrict is [NewMap] that also returns every entry it dropped and why.
-// The map is always usable; dropped is nil when nothing was dropped.
-func NewMapStrict(entries []Entry) (m *Map, dropped []DroppedEntry) {
-	m = &Map{}
-	for i, e := range entries {
-		ph := string(e.Placeholder)
-		if err := e.check(); err != nil {
-			dropped = append(dropped, DroppedEntry{Index: i, Placeholder: ph, Err: err})
+	m := &Map{}
+	for _, e := range entries {
+		if !e.usable() {
 			continue
 		}
 		m.entries = append(m.entries, compiledEntry{
-			placeholder: ph,
+			placeholder: string(e.Placeholder),
 			secret:      string(e.Secret),
 			resolve:     e.Resolve,
 			body:        e.SubstituteBody,
 			hosts:       hostmatch.New(e.AllowedHosts, normalizeHost),
 		})
 	}
-	return m, dropped
+	return m
 }
 
-func (e Entry) check() error {
-	switch {
-	case len(e.Placeholder) == 0:
-		return ErrEmptyPlaceholder
-	case len(e.AllowedHosts) == 0:
-		return ErrNoAllowedHosts
-	case e.Resolve == nil && hasLineBreak(e.Secret):
-		return ErrSecretLineBreak
-	}
-	return nil
+// usable reports whether the entry can stand in a map. A resolver's entry
+// ignores Secret, and what it resolves to is checked when it is resolved.
+func (e Entry) usable() bool {
+	return len(e.Placeholder) > 0 && len(e.AllowedHosts) > 0 && (e.Resolve != nil || !hasLineBreak(e.Secret))
 }
 
 func hasLineBreak(b []byte) bool { return bytes.ContainsAny(b, "\r\n") }

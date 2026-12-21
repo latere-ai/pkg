@@ -72,6 +72,18 @@ under **Removed** or **Changed** with what to do about it.
   dialect stands in.
 - **`health.Options.LegacyHealthz`**, the `/healthz` alias for the one release
   in which a manifest moves. Point probes at `/livez` and `/readyz`.
+- **The control plane half of `egress`**, which no gateway uses: the ingest API
+  (`IngestHandler`, `IngestBody`, `IngestEntry`, `IngestOAuth`,
+  `DecodeIngestBody`, `IngestKindStatic`, `IngestKindOAuthClientCredentials`),
+  its client (`Client`, `NewClient`, `IngestEntryFor`, `IngestOAuthEntryFor`),
+  the reconciler (`RePusher`, `RebuildMap`, `CredSecret`, `PrincipalLister`,
+  `PlaceholderReader`, `SecretResolver`, `MapPusher`), and the proxy
+  authentication by JWT (`TokenAuth`, `TokenAuthOptions`, `NewTokenAuth`,
+  `DefaultSubjectClaim`). Fill a `Registry` with `Set`, and give the `Gateway` an
+  `Authenticator`; `authkit/jwt` verifies a token.
+- **`egress.StaticAuth`, `MintPlaceholder`, `IsPlaceholder`, and `NewMapStrict`**
+  with `DroppedEntry`, `ErrEmptyPlaceholder`, and `ErrNoAllowedHosts`. Mint with
+  `egress/placeholder`; `NewMap` drops the same entries.
 
 ### Fixed
 

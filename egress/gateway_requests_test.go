@@ -31,7 +31,7 @@ func gatewayFor(t *testing.T, h http.Handler, h2 bool) (*upstream, *CA, *Registr
 	}
 	reg := NewRegistry()
 	reg.Set("p-1", []Entry{secretEntry(t, u, "sk-first")})
-	return u, ca, reg, newGateway(t, reg, ca, u, StaticAuth{"Bearer allow": "p-1"})
+	return u, ca, reg, newGateway(t, reg, ca, u, staticAuth{"Bearer allow": "p-1"})
 }
 
 func secretEntry(t *testing.T, u *upstream, secret string) Entry {

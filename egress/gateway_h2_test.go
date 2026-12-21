@@ -74,7 +74,7 @@ func TestGateway_H2SubstitutesForAllowedHost(t *testing.T) {
 		Secret:       []byte("sk-realsecret"),
 		AllowedHosts: []string{up.hostIP(t)},
 	}})
-	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer allow": "p-1"})
+	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer allow": "p-1"})
 	client := h2ClientThrough(t, proxy.URL, "Bearer allow", bothRoots(ca, up))
 
 	req, _ := http.NewRequest("GET", up.server.URL+"/echo?api_key=cph_placeholder", nil)
@@ -118,7 +118,7 @@ func TestGateway_H2WrongAudRejected(t *testing.T) {
 	}})
 	// Only "Bearer allow" maps to a principal; the client presents a token that
 	// is not registered (stands in for a wrong-aud / unverifiable JWT).
-	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer allow": "p-1"})
+	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer allow": "p-1"})
 	client := h2ClientThrough(t, proxy.URL, "Bearer wrong", bothRoots(ca, up))
 
 	req, _ := http.NewRequest("GET", up.server.URL+"/echo", nil)
@@ -147,7 +147,7 @@ func TestGateway_H2PassthroughLeavesPlaceholder(t *testing.T) {
 		Secret:       []byte("sk-realsecret"),
 		AllowedHosts: []string{"api.provider.example"},
 	}})
-	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer allow": "p-1"})
+	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer allow": "p-1"})
 	client := h2ClientThrough(t, proxy.URL, "Bearer allow", bothRoots(ca, up))
 
 	req, _ := http.NewRequest("GET", up.server.URL+"/echo", nil)
@@ -182,7 +182,7 @@ func TestGateway_H2UpstreamFailureIs502(t *testing.T) {
 	}})
 	// UpstreamTLS trusts nothing, so the gateway's dial to the upstream fails
 	// certificate verification and forward() returns an error.
-	gw := &Gateway{Registry: reg, CA: ca, Auth: StaticAuth{"Bearer allow": "p-1"}, UpstreamTLS: &tls.Config{RootCAs: x509.NewCertPool()}}
+	gw := &Gateway{Registry: reg, CA: ca, Auth: staticAuth{"Bearer allow": "p-1"}, UpstreamTLS: &tls.Config{RootCAs: x509.NewCertPool()}}
 	proxy := httptest.NewServer(gw)
 	t.Cleanup(proxy.Close)
 	caPool := x509.NewCertPool()
@@ -214,7 +214,7 @@ func TestGateway_H2RelaysTrailers(t *testing.T) {
 		Secret:       []byte("sk-realsecret"),
 		AllowedHosts: []string{up.hostIP(t)},
 	}})
-	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer allow": "p-1"})
+	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer allow": "p-1"})
 	client := h2ClientThrough(t, proxy.URL, "Bearer allow", bothRoots(ca, up))
 
 	req, _ := http.NewRequest("GET", up.server.URL+"/trailer", nil)
@@ -243,7 +243,7 @@ func TestGateway_H2MultiStream(t *testing.T) {
 		Secret:       []byte("sk-realsecret"),
 		AllowedHosts: []string{up.hostIP(t)},
 	}})
-	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer allow": "p-1"})
+	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer allow": "p-1"})
 	client := h2ClientThrough(t, proxy.URL, "Bearer allow", bothRoots(ca, up))
 
 	for i := range 2 {
@@ -312,7 +312,7 @@ func TestGateway_H2MisdirectedAuthorityIsRefused(t *testing.T) {
 		Secret:       []byte("sk-realsecret"),
 		AllowedHosts: []string{up.hostIP(t)},
 	}})
-	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer allow": "p-1"})
+	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer allow": "p-1"})
 	client := h2ClientThrough(t, proxy.URL, "Bearer allow", bothRoots(ca, up))
 
 	req, _ := http.NewRequest("GET", up.server.URL+"/echo", nil)
@@ -348,7 +348,7 @@ func TestGateway_H1ClientReadsH1FromAnH2Upstream(t *testing.T) {
 		Secret:       []byte("sk-realsecret"),
 		AllowedHosts: []string{up.hostIP(t)},
 	}})
-	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer allow": "p-1"})
+	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer allow": "p-1"})
 	pu, err := url.Parse(proxy.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -401,7 +401,7 @@ func TestGateway_H1ClientReadsAStreamFromAnH2Upstream(t *testing.T) {
 	ca, _, _, _ := GenerateCA("")
 	reg := NewRegistry()
 	reg.Set("p-1", []Entry{{Placeholder: []byte("cph_placeholder"), Secret: []byte("sk-realsecret"), AllowedHosts: []string{up.hostIP(t)}}})
-	proxy := newGateway(t, reg, ca, up, StaticAuth{"Bearer allow": "p-1"})
+	proxy := newGateway(t, reg, ca, up, staticAuth{"Bearer allow": "p-1"})
 	pu, err := url.Parse(proxy.URL)
 	if err != nil {
 		t.Fatal(err)
