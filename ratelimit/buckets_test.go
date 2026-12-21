@@ -286,3 +286,43 @@ func FuzzKeys(f *testing.F) {
 		}
 	})
 }
+
+func TestPeekAnswersAsAllowWouldAndTakesNothing(t *testing.T) {
+	now := time.Unix(100, 0)
+	b := New(Config{PerMinute: 60, Burst: 2, Now: func() time.Time { return now }})
+	for range 5 {
+		if a := b.Peek("a"); !a.OK || a.Remaining != 2 || a.PerMinute != 60 {
+			t.Fatalf("peek of an unknown key = %+v", a)
+		}
+	}
+	if b.Len() != 0 {
+		t.Fatalf("Peek created %d buckets", b.Len())
+	}
+	b.AllowN("a", 2)
+	for range 5 {
+		if a := b.Peek("a"); a.OK || a.Retry != time.Second || a.Remaining != 0 {
+			t.Fatalf("peek of an empty bucket = %+v", a)
+		}
+	}
+	now = now.Add(time.Second)
+	if a := b.Peek("a"); !a.OK || a.Remaining != 1 {
+		t.Fatalf("peek after a refill = %+v", a)
+	}
+	if !b.Allow("a").OK || b.Peek("a").OK {
+		t.Fatal("the token Peek reported was not the one Allow took")
+	}
+
+	perKey := New(Config{Now: func() time.Time { return now }})
+	if a := perKey.Peek("free"); !a.OK || a.PerMinute != 0 {
+		t.Fatalf("a key with no rate = %+v", a)
+	}
+	perKey.SetRate("k", 1)
+	perKey.Allow("k")
+	if perKey.Peek("k").OK {
+		t.Fatal("a spent key was admitted")
+	}
+	var off *Buckets
+	if !off.Peek("a").OK {
+		t.Fatal("a disabled limiter refused")
+	}
+}

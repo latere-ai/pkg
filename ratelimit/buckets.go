@@ -158,6 +158,41 @@ func (b *Buckets) sweepIdle(now time.Time) {
 	}
 }
 
+// Peek reports what Allow would answer for key now and takes nothing, for a
+// caller that charges only some outcomes: it asks first, and takes the token
+// with Allow once the outcome is one that counts. A key without a bucket is
+// answered for a full one, and none is created. The answer holds nothing back:
+// callers that ask at the same time can all be told yes.
+func (b *Buckets) Peek(key string) Allowance {
+	if b.disabled() {
+		return Allowance{OK: true}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e, ok := b.entries[key]
+	switch {
+	case ok:
+		b.refill(e, b.clock())
+	case b.perKey():
+		return Allowance{OK: true}
+	default:
+		e = &bucket{tokens: float64(b.config.Burst)}
+	}
+	return b.answer(e, 1)
+}
+
+// answer is the allowance of n tokens from e as it stands, which it leaves
+// unchanged.
+func (b *Buckets) answer(e *bucket, n float64) Allowance {
+	rate, _ := b.quota(e)
+	a := Allowance{PerMinute: rate, OK: e.tokens >= n, Remaining: max(int(e.tokens), 0)}
+	if !a.OK {
+		ns := math.Ceil((n - e.tokens) * float64(time.Minute) / float64(rate))
+		a.Retry = time.Duration(max(ns, 1))
+	}
+	return a
+}
+
 // Allow consumes one token for key, or reports the wait until the next token.
 func (b *Buckets) Allow(key string) Allowance { return b.AllowN(key, 1) }
 
@@ -179,17 +214,12 @@ func (b *Buckets) AllowN(key string, n int) Allowance {
 	if e == nil {
 		return Allowance{OK: true}
 	}
-	rate, _ := b.quota(e)
-	result := Allowance{PerMinute: rate}
 	want := float64(max(n, 0))
-	if e.tokens >= want {
+	result := b.answer(e, want)
+	if result.OK {
 		e.tokens -= want
-		result.OK = true
-	} else {
-		ns := math.Ceil((want - e.tokens) * float64(time.Minute) / float64(rate))
-		result.Retry = time.Duration(max(ns, 1))
+		result.Remaining = max(int(e.tokens), 0)
 	}
-	result.Remaining = max(int(e.tokens), 0)
 	return result
 }
 

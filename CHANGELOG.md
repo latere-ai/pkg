@@ -25,6 +25,8 @@ under **Removed** or **Changed** with what to do about it.
   how many tokens the output that was delivered holds. A meter can settle on
   the estimate when an answer came without usage or a stream broke off.
   `tokencount.Bytes` is the measure behind it.
+- **`ratelimit.Buckets.Peek`** answers what `Allow` would without taking a
+  token, for a caller that charges only some outcomes.
 
 ### Changed
 
