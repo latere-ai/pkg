@@ -29,6 +29,7 @@ import (
 	"io"
 	"strings"
 
+	"latere.ai/x/pkg/llmdialect/internal/openaiwire"
 	"latere.ai/x/pkg/llmdialect/internal/servertool"
 	"latere.ai/x/pkg/llmdialect/internal/sse"
 	"latere.ai/x/pkg/llmdialect/internal/wirejson"
@@ -348,7 +349,7 @@ func encodeMessage(m ir.Message, req *ir.Request, cache bool) ([]map[string]any,
 			case ir.BlockImage:
 				takeToolImages()
 				textOnly = false
-				url := imageURL(blk.Image)
+				url := openaiwire.ImageURL(blk.Image)
 				part := map[string]any{"type": "image_url", "image_url": map[string]any{"url": url}}
 				cachePart(part, hint, url, req)
 				content = append(content, part)
@@ -434,7 +435,7 @@ func encodeToolResult(blk ir.Block, req *ir.Request, hint bool) (map[string]any,
 		case ir.BlockText:
 			texts = append(texts, inner.Text)
 		case ir.BlockImage:
-			images = append(images, map[string]any{"type": "image_url", "image_url": map[string]any{"url": imageURL(inner.Image)}})
+			images = append(images, map[string]any{"type": "image_url", "image_url": map[string]any{"url": openaiwire.ImageURL(inner.Image)}})
 		}
 	}
 	if tr.IsError {
@@ -458,13 +459,6 @@ func encodeToolResult(blk ir.Block, req *ir.Request, hint bool) (map[string]any,
 		msg["content"] = []map[string]any{part}
 	}
 	return msg, images
-}
-
-func imageURL(img *ir.Image) string {
-	if img.URL != "" {
-		return img.URL
-	}
-	return "data:" + img.MediaType + ";base64," + img.Data
 }
 
 // wireUsage is the Chat Completions usage object. prompt_tokens_details
@@ -495,20 +489,12 @@ func (u *wireUsage) toUsage() *ir.Usage {
 		cached, written = d.CachedTokens, d.CacheWriteTokens
 	}
 	return &ir.Usage{
-		InputTokens:           max(u.PromptTokens-deref(cached)-deref(written), 0),
+		InputTokens:           max(u.PromptTokens-openaiwire.Deref(cached)-openaiwire.Deref(written), 0),
 		OutputTokens:          u.CompletionTokens,
 		CacheReadInputTokens:  cached,
 		CacheWriteInputTokens: written,
 		ReasoningTokens:       u.CompletionTokensDetails.ReasoningTokens,
 	}
-}
-
-// deref is an optional count's value, zero when it was not reported.
-func deref(p *int64) int64 {
-	if p == nil {
-		return 0
-	}
-	return *p
 }
 
 // wireLogProbs is the per-choice logprobs object, on the response body
@@ -542,27 +528,10 @@ func tokenLogProbsToIR(in []wireTokenLogProb) []ir.TokenLogProb {
 	for i, w := range in {
 		out[i] = ir.TokenLogProb{
 			Token:   w.Token,
-			Bytes:   bytesFromInts(w.Bytes),
+			Bytes:   openaiwire.BytesFromInts(w.Bytes),
 			LogProb: w.LogProb,
 			Top:     tokenLogProbsToIR(w.Top),
 		}
-	}
-	return out
-}
-
-// bytesFromInts narrows the wire's integer array. A value outside a
-// byte is not a UTF-8 byte and the entry is dropped rather than
-// truncated: a wrong byte reconstructs wrong text.
-func bytesFromInts(in []int) []byte {
-	if in == nil {
-		return nil
-	}
-	out := make([]byte, 0, len(in))
-	for _, v := range in {
-		if v < 0 || v > 255 {
-			return nil
-		}
-		out = append(out, byte(v))
 	}
 	return out
 }

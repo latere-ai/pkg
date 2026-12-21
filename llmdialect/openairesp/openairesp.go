@@ -28,6 +28,7 @@ import (
 	"io"
 	"strings"
 
+	"latere.ai/x/pkg/llmdialect/internal/openaiwire"
 	"latere.ai/x/pkg/llmdialect/internal/sse"
 	"latere.ai/x/pkg/llmdialect/internal/wirejson"
 	"latere.ai/x/pkg/llmdialect/ir"
@@ -387,7 +388,7 @@ func decodeItemContent(raw jsontext.Value, req *ir.Request) ([]ir.Block, error) 
 		case "input_text", "output_text", "text":
 			out = append(out, ir.Block{Type: ir.BlockText, Text: p.Text})
 		case "input_image":
-			img, err := decodeImageURL(p.ImageURL)
+			img, err := openaiwire.DecodeImageURL(p.ImageURL)
 			if err != nil {
 				return nil, err
 			}
@@ -397,18 +398,6 @@ func decodeItemContent(raw jsontext.Value, req *ir.Request) ([]ir.Block, error) 
 		}
 	}
 	return out, nil
-}
-
-func decodeImageURL(url string) (*ir.Image, error) {
-	if !strings.HasPrefix(url, "data:") {
-		return &ir.Image{URL: url}, nil
-	}
-	rest := strings.TrimPrefix(url, "data:")
-	before, after, ok := strings.Cut(rest, ";base64,")
-	if !ok {
-		return nil, fmt.Errorf("unsupported data URI (want ;base64,)")
-	}
-	return &ir.Image{MediaType: before, Data: after}, nil
 }
 
 func decodeToolChoice(raw jsontext.Value) (*ir.ToolChoice, error) {
@@ -508,7 +497,7 @@ func buildOutput(id string, blocks []ir.Block, probs []ir.TokenLogProb) ([]any, 
 // value for a call that read no cache. A cache write count is written
 // as OpenRouter's cache_write_tokens when the upstream reported one.
 func encodeUsage(u ir.Usage) map[string]any {
-	cached, written := deref(u.CacheReadInputTokens), deref(u.CacheWriteInputTokens)
+	cached, written := openaiwire.Deref(u.CacheReadInputTokens), openaiwire.Deref(u.CacheWriteInputTokens)
 	in := u.InputTokens + cached + written
 	details := map[string]any{"cached_tokens": cached}
 	if u.CacheWriteInputTokens != nil {
@@ -572,27 +561,14 @@ func encodeLogProbs(probs []ir.TokenLogProb, withBytes bool) []map[string]any {
 		for j, alt := range p.Top {
 			top[j] = map[string]any{"token": alt.Token, "logprob": alt.LogProb}
 			if withBytes {
-				top[j]["bytes"] = encodeTokenBytes(alt.Bytes)
+				top[j]["bytes"] = openaiwire.EncodeTokenBytes(alt.Bytes)
 			}
 		}
 		entry["top_logprobs"] = top
 		if withBytes {
-			entry["bytes"] = encodeTokenBytes(p.Bytes)
+			entry["bytes"] = openaiwire.EncodeTokenBytes(p.Bytes)
 		}
 		out[i] = entry
-	}
-	return out
-}
-
-// encodeTokenBytes renders a token's bytes as the integer array this
-// dialect declares; encoding/json would render a []byte as base64.
-func encodeTokenBytes(b []byte) any {
-	if b == nil {
-		return nil
-	}
-	out := make([]int, len(b))
-	for i, v := range b {
-		out[i] = int(v)
 	}
 	return out
 }

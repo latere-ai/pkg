@@ -14,6 +14,7 @@ import (
 	"io"
 	"strings"
 
+	"latere.ai/x/pkg/llmdialect/internal/openaiwire"
 	"latere.ai/x/pkg/llmdialect/internal/servertool"
 	"latere.ai/x/pkg/llmdialect/internal/sse"
 	"latere.ai/x/pkg/llmdialect/internal/wirejson"
@@ -362,7 +363,7 @@ func decodeFrontUserContent(raw jsontext.Value, loss *ir.Loss) ([]ir.Block, erro
 			if p.ImageURL == nil {
 				return nil, fmt.Errorf("image_url part missing url")
 			}
-			img, err := decodeImageURL(p.ImageURL.URL)
+			img, err := openaiwire.DecodeImageURL(p.ImageURL.URL)
 			if err != nil {
 				return nil, err
 			}
@@ -372,20 +373,6 @@ func decodeFrontUserContent(raw jsontext.Value, loss *ir.Loss) ([]ir.Block, erro
 		}
 	}
 	return out, nil
-}
-
-// decodeImageURL splits a data URI into inline image data, or keeps an
-// https URL as-is.
-func decodeImageURL(url string) (*ir.Image, error) {
-	if !strings.HasPrefix(url, "data:") {
-		return &ir.Image{URL: url}, nil
-	}
-	rest := strings.TrimPrefix(url, "data:")
-	before, after, ok := strings.Cut(rest, ";base64,")
-	if !ok {
-		return nil, fmt.Errorf("unsupported data URI (want ;base64,)")
-	}
-	return &ir.Image{MediaType: before, Data: after}, nil
 }
 
 func decodeFrontToolChoice(raw jsontext.Value) (*ir.ToolChoice, error) {
@@ -487,27 +474,13 @@ func encodeLogProbs(probs []ir.TokenLogProb) any {
 // encodeTokenLogProb renders one token. Alternatives carry no
 // alternatives of their own, so withTop is false for them.
 func encodeTokenLogProb(p ir.TokenLogProb, withTop bool) map[string]any {
-	out := map[string]any{"token": p.Token, "logprob": p.LogProb, "bytes": encodeTokenBytes(p.Bytes)}
+	out := map[string]any{"token": p.Token, "logprob": p.LogProb, "bytes": openaiwire.EncodeTokenBytes(p.Bytes)}
 	if withTop {
 		top := make([]map[string]any, len(p.Top))
 		for i, alt := range p.Top {
 			top[i] = encodeTokenLogProb(alt, false)
 		}
 		out["top_logprobs"] = top
-	}
-	return out
-}
-
-// encodeTokenBytes renders the token's bytes as the integer array this
-// dialect declares; encoding/json would render a []byte as base64. A
-// token with no byte representation keeps the dialect's null.
-func encodeTokenBytes(b []byte) any {
-	if b == nil {
-		return nil
-	}
-	out := make([]int, len(b))
-	for i, v := range b {
-		out[i] = int(v)
 	}
 	return out
 }
@@ -534,7 +507,7 @@ func finishReason(stop ir.StopReason) string {
 // count is written as OpenRouter's cache_write_tokens when the upstream
 // reported one.
 func encodeFrontUsage(u ir.Usage) map[string]any {
-	cached, written := deref(u.CacheReadInputTokens), deref(u.CacheWriteInputTokens)
+	cached, written := openaiwire.Deref(u.CacheReadInputTokens), openaiwire.Deref(u.CacheWriteInputTokens)
 	prompt := u.InputTokens + cached + written
 	details := map[string]any{"cached_tokens": cached}
 	if u.CacheWriteInputTokens != nil {
@@ -574,7 +547,7 @@ func (e *frontEventEncoder) Encode(ev ir.Event) error {
 	case ir.EventMessageStart:
 		e.id = ev.ID
 		e.model = ev.Model
-		return e.chunk(map[string]any{"role": "assistant"}, nil, nil, nil)
+		return e.chunk(map[string]any{"role": "assistant"}, nil, nil)
 	case ir.EventBlockStart:
 		if ev.Block == nil {
 			return fmt.Errorf("openaichat: block_start event missing block header")
@@ -592,13 +565,13 @@ func (e *frontEventEncoder) Encode(ev ir.Event) error {
 					"name":      ev.Block.ToolUse.Name,
 					"arguments": "",
 				},
-			}}}, nil, nil, nil)
+			}}}, nil, nil)
 		}
 		return nil
 	case ir.EventTextDelta:
-		return e.chunk(map[string]any{"content": ev.Delta}, nil, nil, ev.LogProbs)
+		return e.chunk(map[string]any{"content": ev.Delta}, nil, ev.LogProbs)
 	case ir.EventThinkingDelta:
-		return e.chunk(map[string]any{"reasoning_content": ev.Delta}, nil, nil, nil)
+		return e.chunk(map[string]any{"reasoning_content": ev.Delta}, nil, nil)
 	case ir.EventArgsDelta:
 		if !e.openTool {
 			return fmt.Errorf("openaichat: args delta outside a tool block")
@@ -606,12 +579,12 @@ func (e *frontEventEncoder) Encode(ev ir.Event) error {
 		return e.chunk(map[string]any{"tool_calls": []map[string]any{{
 			"index":    e.curTool,
 			"function": map[string]any{"arguments": ev.Delta},
-		}}}, nil, nil, nil)
+		}}}, nil, nil)
 	case ir.EventSignatureDelta, ir.EventBlockStop:
 		return nil
 	case ir.EventMessageDelta:
 		finish := finishReason(ev.StopReason)
-		if err := e.chunk(map[string]any{}, &finish, nil, nil); err != nil {
+		if err := e.chunk(map[string]any{}, &finish, nil); err != nil {
 			return err
 		}
 		if ev.Usage != nil {
@@ -625,24 +598,18 @@ func (e *frontEventEncoder) Encode(ev ir.Event) error {
 	}
 }
 
-func (e *frontEventEncoder) chunk(delta map[string]any, finish *string, usage map[string]any,
-	probs []ir.TokenLogProb) error {
-
+func (e *frontEventEncoder) chunk(delta map[string]any, finish *string, probs []ir.TokenLogProb) error {
 	choice := map[string]any{"index": 0, "delta": delta, "logprobs": encodeLogProbs(probs)}
 	if finish != nil {
 		choice["finish_reason"] = *finish
 	}
-	body := map[string]any{
+	raw, err := json.Marshal(map[string]any{
 		"id":      e.id,
 		"object":  "chat.completion.chunk",
 		"created": 0,
 		"model":   e.model,
 		"choices": []map[string]any{choice},
-	}
-	if usage != nil {
-		body["usage"] = usage
-	}
-	raw, err := json.Marshal(body, wirejson.Out)
+	}, wirejson.Out)
 	if err != nil {
 		return err
 	}

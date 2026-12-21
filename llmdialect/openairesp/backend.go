@@ -24,6 +24,7 @@ import (
 	"io"
 	"strings"
 
+	"latere.ai/x/pkg/llmdialect/internal/openaiwire"
 	"latere.ai/x/pkg/llmdialect/internal/sse"
 	"latere.ai/x/pkg/llmdialect/internal/wirejson"
 	"latere.ai/x/pkg/llmdialect/ir"
@@ -222,7 +223,7 @@ func encodeMessage(m ir.Message, req *ir.Request) ([]any, error) {
 			if m.Role != ir.RoleUser {
 				return nil, fmt.Errorf("image not allowed in an assistant message")
 			}
-			content = append(content, map[string]any{"type": "input_image", "image_url": imageURL(blk.Image)})
+			content = append(content, map[string]any{"type": "input_image", "image_url": openaiwire.ImageURL(blk.Image)})
 		case ir.BlockToolUse:
 			flush()
 			args := string(blk.ToolUse.Args)
@@ -295,7 +296,7 @@ func encodeToolResult(blk ir.Block, req *ir.Request) map[string]any {
 			parts = append(parts, map[string]any{"type": "input_text", "text": inner.Text})
 		case ir.BlockImage:
 			hasImage = true
-			parts = append(parts, map[string]any{"type": "input_image", "image_url": imageURL(inner.Image)})
+			parts = append(parts, map[string]any{"type": "input_image", "image_url": openaiwire.ImageURL(inner.Image)})
 		}
 	}
 	if tr.IsError {
@@ -306,13 +307,6 @@ func encodeToolResult(blk ir.Block, req *ir.Request) map[string]any {
 		output = parts
 	}
 	return map[string]any{"type": "function_call_output", "call_id": tr.ToolUseID, "output": output}
-}
-
-func imageURL(img *ir.Image) string {
-	if img.URL != "" {
-		return img.URL
-	}
-	return "data:" + img.MediaType + ";base64," + img.Data
 }
 
 // ── response decoding ───────────────────────────────────────────────
@@ -377,19 +371,11 @@ func (u *respUsage) toUsage() ir.Usage {
 		cached = u.InputTokensDetails.CachedTokens
 	}
 	return ir.Usage{
-		InputTokens:          max(u.InputTokens-deref(cached), 0),
+		InputTokens:          max(u.InputTokens-openaiwire.Deref(cached), 0),
 		OutputTokens:         u.OutputTokens,
 		CacheReadInputTokens: cached,
 		ReasoningTokens:      u.OutputTokensDetails.ReasoningTokens,
 	}
-}
-
-// deref is an optional count's value, zero when it was not reported.
-func deref(p *int64) int64 {
-	if p == nil {
-		return 0
-	}
-	return *p
 }
 
 type respError struct {
@@ -523,27 +509,10 @@ func logProbsToIR(in []respTokenLogProb) []ir.TokenLogProb {
 	for i, w := range in {
 		out[i] = ir.TokenLogProb{
 			Token:   w.Token,
-			Bytes:   bytesFromInts(w.Bytes),
+			Bytes:   openaiwire.BytesFromInts(w.Bytes),
 			LogProb: w.LogProb,
 			Top:     logProbsToIR(w.Top),
 		}
-	}
-	return out
-}
-
-// bytesFromInts narrows the wire's integer array. A value outside a
-// byte is not a UTF-8 byte and the entry is dropped rather than
-// truncated: a wrong byte reconstructs wrong text.
-func bytesFromInts(in []int) []byte {
-	if in == nil {
-		return nil
-	}
-	out := make([]byte, 0, len(in))
-	for _, v := range in {
-		if v < 0 || v > 255 {
-			return nil
-		}
-		out = append(out, byte(v))
 	}
 	return out
 }
