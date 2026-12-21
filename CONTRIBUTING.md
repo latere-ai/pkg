@@ -59,16 +59,15 @@ Every package meets these on its own:
   cgo.
 - **Hermetic tests.** The suite needs no database, no credentials, and no
   outbound network: HTTP tests run against `httptest` servers on loopback.
-  Three packages drive real binaries on purpose (`cmdexec`, `gitutil`, and
+  Two packages drive real binaries on purpose (`cmdexec` and
   `hostsandbox`), and `.lateregate.yaml` names the two system directories
   they may reach.
 - **A bug fix carries a test** that fails without the fix.
 
 A few tests skip by design: platform limits (Windows file modes and
 symlinks, running as root), the `hostsandbox` contract test where no `srt`
-is installed, three `gitutil` cases that skip when the local git does not
-reproduce the scenario they test, and the `vendors/typesafe` test against the live API, which runs only when
-`TYPESAFE_API_KEY` is set because it spends a request.
+is installed, and the `vendors/typesafe` test against the live API, which
+runs only when `TYPESAFE_API_KEY` is set because it spends a request.
 
 ## Running the checks
 

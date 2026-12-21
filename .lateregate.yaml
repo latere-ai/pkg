@@ -18,7 +18,6 @@ hermetic:
   #
   #   cmdexec      runs true, echo, printf, sh and bash -- exercising real
   #                command execution is the package's entire purpose
-  #   gitutil      runs git, for the same reason
   #   hostsandbox  runs sh, echo, env and ps around stand-ins for srt and
   #                sandbox-exec; the tests that need a real srt skip when PATH
   #                has none, and those that need macOS's /usr/bin/sandbox-exec

@@ -51,6 +51,13 @@ under **Removed** or **Changed** with what to do about it.
   and Lux decoders do. A runtime that closes without `[DONE]` is still read,
   as long as it sent a finish reason.
 
+### Removed
+
+- **Packages that nothing imports:** `dag`, `dircp`, `drive`, `gitutil`,
+  `ndjson`, `pagination`, `routine`, `syncmap`, `trackedwg`, `tree`,
+  `watcher` and `wait/waittest`. A module that uses one stays on v0.117.0 or
+  copies it.
+
 ### Fixed
 
 - **The egress gateway reads a principal's secrets for every request**, not

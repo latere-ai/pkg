@@ -91,7 +91,6 @@ Each row links to the package directory. The full API, with examples, is on
 | [`audit`](audit/) | The canonical audit-event envelope, the `Emitter` interface products compose behind `MultiEmitter`, a stdout emitter, and redaction helpers. Storage adapters stay in each product |
 | [`authkit`](authkit/) | Authentication. The root holds the shared `Identity` type, the `Authenticator` interface, the grants a personal access token carries, and the middleware services share. `authkit/jwt` verifies RS256 and ES256 tokens offline against a cached JWKS; `authkit/oidc` is the OIDC relying party with cookie sessions, token refresh, and the login handlers; `authkit/cli` is the token store and device-code login for command-line clients; `authkit/issuertest` is a stub issuer for tests; `authkit/conformance` is the verification suite a service runs against its own authenticator |
 | [`authz`](authz/) | The authorizer contract the open cores share: the request and decision envelope, a client with caching and fail-closed rules, the owner policy a self-hosted core falls back to, a core's action table as data, which also refuses a request whose resource is of another kind than its action's, and the row test for a list decision's filter. A decision is narrowed by the grants the caller's credential carries. `authz/server` is the scaffold an authorization endpoint is written on, `authz/stub` a stub endpoint for test tiers, and `authz/conformance` the suite every endpoint passes |
-| [`drive`](drive/) | Client for the Drive workspace HTTP contract: attach, materialize, write back, lease renewal, and paginated lists, with a bearer resolved per request and typed errors |
 | [`egress`](egress/) | Credential substitution at an egress boundary: a workload holds an opaque placeholder, and the gateway swaps it for the real secret only toward the hosts the credential is scoped to. The substitution engine, static and minted secrets, an ingest API and client, JWT proxy authentication, and a TLS-terminating CONNECT gateway. `egress/placeholder` mints and recognizes placeholders with the standard library alone |
 | [`email`](email/) | Transactional mail over Mailgun or SMTP, with a log-only fallback and an HTML layout that works across mail clients; refuses header injection. What a message says stays with the calling service |
 | [`health`](health/) | The probe surface a service serves on its internal listener: `/livez`, `/readyz` with named checks, `/version`, and `/metrics`. Why two probes and how to move a service is in [`docs/health.md`](docs/health.md) |
@@ -130,33 +129,23 @@ Smaller pieces with no product knowledge in them.
 | [`circuitbreaker`](circuitbreaker/) | Two breakers: a lock-free closed, open, and half-open breaker for hot paths, and a mutex-based breaker with exponential backoff |
 | [`clientip`](clientip/) | The caller's address behind reverse proxies: the rightmost X-Forwarded-For entry that is not a trusted proxy, IPv4-mapped addresses unmapped, and the peer when the connection is not from a trusted proxy |
 | [`cmdexec`](cmdexec/) | Fluent subprocess builder, and a sequencer that rolls back completed steps when a later one fails |
-| [`dag`](dag/) | Graph operations over adjacency lists: deterministic topological sort, cycle detection, reachability, longest path, edge reversal |
-| [`dircp`](dircp/) | Recursive directory copy |
 | [`envutil`](envutil/) | Typed environment reads with defaults: integers, bounded integers, durations, and the conventional boolean spellings |
 | [`errwriter`](errwriter/) | A writer that remembers the first error, so a run of writes is checked once |
-| [`gitutil`](gitutil/) | The git command line behind structured results and typed errors: worktrees, rebase with conflict recovery, stashes, branch discovery |
 | [`hostmatch`](hostmatch/) | One host allow-list rule: exact names and `*.` wildcards that match any subdomain depth but never the apex |
 | [`httpjson`](httpjson/) | Strict JSON request decoding (unknown fields and trailing content rejected), response writing, and the `{"error": {code, message, details}}` envelope |
 | [`metrics`](metrics/) | Prometheus text-exposition registry with labeled counters, histograms, and scrape-time gauges, and no client-library dependency |
-| [`ndjson`](ndjson/) | Reading and appending newline-delimited JSON files, and the terminal-result scan agent output parsers need |
-| [`pagination`](pagination/) | Cursor pagination over a pre-sorted slice |
 | [`pubsub`](pubsub/) | Generic in-process fan-out hub with a bounded replay buffer, so a subscriber that reconnects picks up where it left off |
 | [`ratelimit`](ratelimit/) | Keyed token buckets with refill, burst, per-key rates, retry delay, and idle eviction that cannot reset a quota |
 | [`relpath`](relpath/) | Traversal-safe relative paths: validate, join under a base, and symlink-aware containment |
 | [`requestid`](requestid/) | Reads, checks and mints the `X-Request-Id` header: 1 to 128 bytes of visible ASCII, safe to log and echo, and a fresh id otherwise |
 | [`retry`](retry/) | Bounded exponential backoff with jitter, and optional per-attempt deadlines under the caller's total budget |
 | [`retryafter`](retryafter/) | Reads the `Retry-After` header as seconds or an HTTP date, saturating instead of overflowing, and writes a wait in whole seconds |
-| [`routine`](routine/) | Periodic fire-and-forget callbacks keyed by UUID, one timer each, with an injectable clock |
 | [`sanitize`](sanitize/) | Rune-safe display truncation, byte-budget truncation that never splits a rune, text collapsed to one line, a check that a string is one clean line, slug generation, and slug validation |
 | [`semaphore`](semaphore/) | Cancellable admission for concurrent work, with a wait deadline and an idempotent release |
 | [`statemachine`](statemachine/) | A stored record's lifecycle as one validated transition table: start states, successors, the sources a guarded write names, and checks that wrap `ErrIllegalTransition`. `statemachine/statemachinetest` drives a service's real writers through every step and every race, and renders each table into a Lean model and a TLA+ model that lateregate's `lean` and `tla` gates check. See [`statemachine/README.md`](statemachine/README.md) |
-| [`syncmap`](syncmap/) | Type-safe `sync.Map`, with `LoadOrStore` for the per-key mutex idiom |
-| [`trackedwg`](trackedwg/) | Wait group that reports which labeled goroutines are still outstanding |
-| [`tree`](tree/) | Generic rooted tree with parent-child links, a key index, and a walk |
 | [`ulid`](ulid/) | Prefixed, time-ordered identifiers: a ULID after the caller's prefix, in either case, increasing within a millisecond, validated in either case, with its timestamp read back |
 | [`uniq`](uniq/) | Order-preserving deduplication, a trim-and-drop-empties form for string lists, and a catalog merge that rejects a repeated key |
-| [`wait`](wait/) | Cancellable sleep, ticker loop, and poll. `wait/waittest` polls a condition in a test until it holds |
-| [`watcher`](watcher/) | Event loop for a background goroutine woken by a signal, a ticker, or both, with an optional settle delay before it acts |
+| [`wait`](wait/) | Cancellable sleep, ticker loop, and poll |
 
 ## Stability
 
