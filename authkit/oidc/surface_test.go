@@ -50,27 +50,27 @@ var providerSurface = []string{
 // by "the session handlers", named here rather than left to a reader to
 // guess:
 //
-//   - the client and its configuration — Client, New, Config, LoadConfig;
-//   - the session itself — Session, SessionFromToken, ErrSessionExpired,
+//   - the client and its configuration: Client, New, Config, LoadConfig;
+//   - the session itself: Session, SessionFromToken, ErrSessionExpired,
 //     SessionCookieName, SessionMaxAge, ClearSession, and
 //     ErrSwitchOrgRefused, the refusal of Client.SwitchOrg, which moves a
 //     session into another context;
-//   - the outcomes of reading and refreshing a session — ErrRefreshRequired,
+//   - the outcomes of reading and refreshing a session: ErrRefreshRequired,
 //     which Client.ReadSession answers for a session to refresh before use,
 //     and ErrIssuerUnavailable, a refresh that failed without the issuer
 //     refusing it;
-//   - the authorization-code flow's short-lived state — FlowState,
+//   - the authorization-code flow's short-lived state: FlowState,
 //     FlowCookieName, FlowMaxAge, ClearFlowState, GenerateState,
 //     GenerateVerifier;
-//   - the authenticator that turns a cookie into an authkit.Identity —
+//   - the authenticator that turns a cookie into an authkit.Identity:
 //     SessionAuthenticator, NewSessionAuthenticator;
-//   - the shared /me assembly a console renders — Me, OrgEntry, Initials,
+//   - the shared /me assembly a console renders: Me, OrgEntry, Initials,
 //     SwitchOrgRedirect.
 //
 // The handlers themselves are methods on Client (HandleLogin,
 // HandleCallback, HandleLogout, HandleLogoutNotify, ReadSession,
-// SessionFromRequest, UserFromRequest, BuildMe), so they are reached through the type and are
-// not package-level names.
+// SessionFromRequest, UserFromRequest, BuildMe), so they are reached through
+// the type and are not package-level names.
 var sessionHandlers = []string{
 	"const FlowCookieName",
 	"const FlowMaxAge",
