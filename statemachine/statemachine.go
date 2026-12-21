@@ -58,14 +58,14 @@ type Table[S ~string] struct {
 // so a typo in a target is an error rather than a state nothing leaves.
 //
 // The name is the model's name in the rendered Lean and TLA+ files: an
-// upper-case letter, then letters and digits. A state is a lower-case
-// or lower-case letter, then letters, digits, '_' and '-': the stored wire
+// upper-case letter, then letters and digits. A state is a letter of
+// either case, then letters, digits, '_' and '-': the stored wire
 // value itself, in whatever case the column keeps it, so the table's state
 // type is the column's type. Two states that differ only in case are
 // distinct in the models but easy to mistake for one another, so New
-// refuses them. New also refuses a table with no initial state, a successor or initial state that is not a
-// key, a state listed as its own successor or twice in one list, and a
-// state no path from an initial state reaches.
+// refuses them. New also refuses a table with no initial state, a successor
+// or initial state that is not a key, a state listed as its own successor or
+// twice in one list, and a state no path from an initial state reaches.
 func New[S ~string](name string, initial []S, next map[S][]S) (*Table[S], error) {
 	if !nameRE.MatchString(name) || slices.Contains(reservedNames, name) {
 		return nil, fmt.Errorf("statemachine: name %q is not an upper-case identifier other than %v", name, reservedNames)

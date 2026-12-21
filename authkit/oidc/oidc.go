@@ -23,8 +23,8 @@
 //	    // auth not configured, run without login
 //	}
 //
-// Token verification pins RS256 through authkit/jwt. An issuer configured for
-// ES256 or PS256 is not supported here.
+// Tokens are verified through authkit/jwt, which takes RS256 and ES256. An
+// issuer that signs with another algorithm is not supported here.
 package oidc
 
 import (
@@ -501,7 +501,7 @@ func (c *Client) GetSession(r *http.Request) (*Session, error) {
 	return &sess, nil
 }
 
-// ClearSession expires the default session cookie (__Host-latere-session, with
+// ClearSession expires the default session cookie (SessionCookieName, with
 // Secure set). This package-level form is the public API for relying parties
 // that clear a session without holding a *Client, such as an org-switch
 // handler or a re-exported logout route. Clients configured with a custom

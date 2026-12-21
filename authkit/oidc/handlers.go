@@ -410,8 +410,8 @@ func (c *Client) UserFromRequest(w http.ResponseWriter, r *http.Request) *User {
 		}
 		u.Name = info.Name
 		u.Picture = info.Picture
-		// auth's /userinfo refreshes org_id from the active SSO
-		// session, so prefer it over the JWT copy when present.
+		// The organization auth's /userinfo answers is the token's own, so
+		// this differs from the claim only for an issuer that keeps it there.
 		if info.OrgID != "" {
 			u.OrgID = info.OrgID
 		}

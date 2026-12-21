@@ -40,7 +40,7 @@ type ProviderConfig struct {
 	// Kind selects the built-in ClaimsMapper: "latere" (default),
 	// "keycloak", "google", or "cognito". Ignored when Mapper is set.
 	Kind string
-	// Mapper overrides Provider with a custom claim mapper.
+	// Mapper is a claim mapper of the caller's own, used in place of Kind's.
 	Mapper ClaimsMapper
 
 	// HTTPClient is used for discovery and JWKS fetches. Defaults to an
@@ -175,9 +175,9 @@ func (a *Provider) Exchange(ctx context.Context, code, verifier string) (*oauth2
 
 // VerifyIDToken verifies the ID token from an exchanged token and maps its
 // claims to a User. It fails closed if id_token is missing, fails
-// verification (signature/aud/exp/alg via authkit/jwt — RS256 pinned, so alg=none /
-// HS256-confusion is rejected), its issuer does not match, or its nonce does not
-// match the nonce bound at AuthCodeURL time.
+// verification (signature, aud, exp and alg through authkit/jwt, which takes
+// RS256 and ES256 and no other alg), its issuer does not match, or its nonce
+// does not match the nonce bound at AuthCodeURL time.
 func (a *Provider) VerifyIDToken(_ context.Context, tok *oauth2.Token, nonce string) (User, error) {
 	raw, _ := tok.Extra("id_token").(string)
 	if raw == "" {

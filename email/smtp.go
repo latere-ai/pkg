@@ -178,8 +178,7 @@ func (s *smtpSender) sendImplicitTLS(ctx context.Context, to string, msg []byte)
 }
 
 // deliver is the envelope exchange both transports share once a secured
-// connection exists. It was duplicated per transport before; one copy means an
-// auth step cannot be fixed on one path and missed on the other.
+// connection exists.
 func (s *smtpSender) deliver(c *smtp.Client, to string, msg []byte) error {
 	if s.auth != nil {
 		if err := c.Auth(s.auth); err != nil {
