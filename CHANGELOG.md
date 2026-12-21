@@ -105,6 +105,9 @@ under **Removed** or **Changed** with what to do about it.
   start time is read in UTC, so a running stage stays the driver's to observe
   and stop. A stage that an earlier release started is not found by this one,
   so stop the local stages before the update.
+- **`httpjson.Write` keeps the status of an answer with bytes that are not
+  UTF-8.** The replacement character takes their place. Such an answer was a
+  plain-text 500.
 
 ## v0.117.0 - 2026-11-16
 

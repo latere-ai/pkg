@@ -103,6 +103,10 @@ func finishDecode(w http.ResponseWriter, dec *jsontext.Decoder) bool {
 // caller that cares should marshal-check the value itself rather than inherit
 // a shape from here.
 //
+// A string that is not valid UTF-8, such as a path or a header repeated back,
+// does not fail the response: each byte that JSON has no way to carry is
+// written as the replacement character.
+//
 // The encoded body ends with a newline, so a client that reads the response
 // line by line sees a complete line.
 func Write[T any](w http.ResponseWriter, status int, v T) {
@@ -111,7 +115,7 @@ func Write[T any](w http.ResponseWriter, status int, v T) {
 
 // write is Write with encoding options, so WriteError can ask for its own.
 func write(w http.ResponseWriter, status int, v any, opts ...json.Options) {
-	body, err := json.Marshal(v, opts...)
+	body, err := json.Marshal(v, append(opts, jsontext.AllowInvalidUTF8(true))...)
 	if err != nil {
 		slog.Error("write json", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)

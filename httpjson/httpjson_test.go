@@ -335,6 +335,21 @@ func TestWrite_EncodingErrorDoesNotCommitTheRequestedStatus(t *testing.T) {
 
 // The same rule applies at any status: a caller asking for 201 with a value
 // that cannot marshal must not get 201.
+// TestWrite_InvalidUTF8 checks that a value holding bytes that are not UTF-8
+// keeps its status and its shape, with the replacement character for them.
+func TestWrite_InvalidUTF8(t *testing.T) {
+	w := httptest.NewRecorder()
+	Write(w, http.StatusOK, map[string]string{"name": "a\xffb"})
+	if want := "{\"name\":\"a\ufffdb\"}\n"; w.Code != http.StatusOK || w.Body.String() != want {
+		t.Errorf("Write = %d %q, want 200 %q", w.Code, w.Body.String(), want)
+	}
+	w = httptest.NewRecorder()
+	WriteError(w, http.StatusNotFound, Error{Code: "not_found", Message: "There is nothing here.", Details: map[string]any{"detail": "no app named \xff"}})
+	if got := w.Body.String(); w.Code != http.StatusNotFound || w.Header().Get("Content-Type") != "application/json" || !strings.Contains(got, "no app named \ufffd") {
+		t.Errorf("WriteError = %d %q", w.Code, got)
+	}
+}
+
 func TestWrite_EncodingErrorAtNonDefaultStatus(t *testing.T) {
 	w := httptest.NewRecorder()
 
