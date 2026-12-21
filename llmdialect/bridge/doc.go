@@ -93,6 +93,15 @@
 //	scanner.Close()
 //	usage, ok = scanner.Usage()
 //
+// Every Usage, a translated one included, says whether the upstream reported
+// any and carries an estimate of the output that was delivered, which is what
+// a meter settles on when it did not, or when a stream broke off:
+//
+//	output := usage.Output
+//	if !usage.Reported || err != nil {
+//		output = max(output, usage.OutputEstimate)
+//	}
+//
 // # Byte edits
 //
 // Probe reads the model, stream, and output-limit members of any

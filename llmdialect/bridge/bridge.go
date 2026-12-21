@@ -141,7 +141,8 @@ type ResponseOptions struct {
 
 // Response decodes the upstream body with the backend, writes Model,
 // and encodes it with the frontend. usage is the response's own usage,
-// normalized as Usage says. loss is the response leg's report and is
+// normalized as Usage says, with Reported false when the upstream gave
+// none. loss is the response leg's report and is
 // nil with today's codecs, which report loss on the request leg only;
 // the slot exists so a codec that gains one does not change this
 // signature. A body the backend cannot read is DecodeResponse; a
@@ -160,6 +161,7 @@ func (b *Bridge) Response(body []byte, o ResponseOptions) (out []byte, loss []st
 	}
 	var p parts
 	p.fromIR(&resp.Usage)
+	p.delivered = blocksLen(resp.Blocks)
 	usage, _ = p.usage()
 	return out, nil, usage, nil
 }
@@ -184,7 +186,9 @@ type StreamOptions struct {
 // with the frontend's EventEncoder, Flush called after each. The usage
 // returned is the last value of each member any event carried, member
 // by member, so a dialect that reports input on message_start and
-// output on message_delta reports both.
+// output on message_delta reports both. It is returned beside an error
+// too, for the part of the stream that was relayed: OutputEstimate then
+// counts what the caller received.
 //
 // A failure of the upstream stream is StreamFailed; one writing to w,
 // or from FirstByte, is WriteFailed. On StreamFailed past the first
@@ -240,7 +244,8 @@ func (b *Bridge) pump(w io.Writer, next func() (ir.Event, error), o StreamOption
 		if !started {
 			if o.FirstByte != nil {
 				if err := o.FirstByte(); err != nil {
-					return Usage{}, wrap(WriteFailed, err)
+					usage, _ := p.usage()
+					return usage, wrap(WriteFailed, err)
 				}
 			}
 			started = true
@@ -253,6 +258,7 @@ func (b *Bridge) pump(w io.Writer, next func() (ir.Event, error), o StreamOption
 			usage, _ := p.usage()
 			return usage, wrap(WriteFailed, err)
 		}
+		p.delivered += eventLen(ev)
 		if o.Flush != nil {
 			o.Flush()
 		}

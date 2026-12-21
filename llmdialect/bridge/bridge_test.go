@@ -159,7 +159,7 @@ func TestResponseWritesTheModel(t *testing.T) {
 	if got["type"] != "message" || got["model"] != "gpt" {
 		t.Errorf("the caller received %s", out)
 	}
-	if usage != (Usage{Input: 10, Output: 3, CachedInput: 2}) {
+	if counts(usage) != (Usage{Input: 10, Output: 3, CachedInput: 2}) {
 		t.Errorf("usage %+v", usage)
 	}
 	if out, _, _, _ = b.Response(body, ResponseOptions{}); !strings.Contains(string(out), `"model":"gpt-4.1"`) {
@@ -186,7 +186,7 @@ func TestResponseUsage(t *testing.T) {
 	for _, c := range cases {
 		b := open(t, ir.DialectLux, c.be)
 		_, _, usage, err := b.Response(fixture(t, "fixtures/"+string(c.be)+".response.json"), ResponseOptions{Model: "m"})
-		if err != nil || usage != c.want {
+		if err != nil || counts(usage) != c.want {
 			t.Errorf("%s: %+v %v, want %+v", c.be, usage, err, c.want)
 		}
 	}
@@ -238,7 +238,7 @@ func TestStreamReencodes(t *testing.T) {
 	if strings.Contains(body, "claude-3") {
 		t.Error("the upstream name reached the caller")
 	}
-	if usage != (Usage{Input: 11, Output: 6, CachedInput: 2}) {
+	if counts(usage) != (Usage{Input: 11, Output: 6, CachedInput: 2}) {
 		t.Errorf("usage %+v", usage)
 	}
 	// An empty Model keeps the upstream's.
@@ -317,7 +317,7 @@ func TestStreamUsageIsTheLastValue(t *testing.T) {
 		b := open(t, ir.DialectLux, c.be)
 		var w bytes.Buffer
 		usage, err := b.Stream(&w, bytes.NewReader(fixture(t, "fixtures/"+string(c.be)+".stream.sse")), StreamOptions{Model: "m"})
-		if err != nil || usage != c.want {
+		if err != nil || counts(usage) != c.want {
 			t.Errorf("%s: %+v %v, want %+v", c.be, usage, err, c.want)
 		}
 	}
@@ -434,7 +434,7 @@ func TestStreamErrorFrame(t *testing.T) {
 		if !strings.HasSuffix(r.String(), c.frame) || r.events[len(r.events)-1] != "flush" {
 			t.Errorf("%s: body %q lacks the frame %q or the flush", c.wire, r.String(), c.frame)
 		}
-		if usage != (Usage{Input: 11, Output: 1, CachedInput: 2}) {
+		if counts(usage) != (Usage{Input: 11, Output: 1, CachedInput: 2}) {
 			t.Errorf("%s: usage so far %+v", c.wire, usage)
 		}
 		// Fail nil, and Fail false, write no frame.
@@ -478,7 +478,7 @@ func TestStreamResponseReemits(t *testing.T) {
 			t.Errorf("events lack %q:\n%s", want, body)
 		}
 	}
-	if usage != (Usage{Input: 2, Output: 3}) || r.events[0] != "first" {
+	if counts(usage) != (Usage{Input: 2, Output: 3}) || r.events[0] != "first" {
 		t.Errorf("usage %+v events %v", usage, r.events)
 	}
 	_, err = b.StreamResponse(r, []byte(`{`), StreamOptions{})
@@ -589,7 +589,7 @@ func TestTranslationGoldens(t *testing.T) {
 			} else if want := fixture(t, "translate/"+pair+".response.json"); !bytes.Equal(out, want) {
 				t.Errorf("%s response:\n got %s\nwant %s", pair, out, want)
 			}
-			if want := wantUsage(t, "translate/"+pair+".response.usage"); usage != want {
+			if want := wantUsage(t, "translate/"+pair+".response.usage"); counts(usage) != want {
 				t.Errorf("%s response usage %+v, want %+v", pair, usage, want)
 			}
 			var w bytes.Buffer
@@ -599,7 +599,7 @@ func TestTranslationGoldens(t *testing.T) {
 			} else if want := fixture(t, "translate/"+pair+".stream.sse"); !bytes.Equal(w.Bytes(), want) {
 				t.Errorf("%s stream:\n got %s\nwant %s", pair, w.Bytes(), want)
 			}
-			if want := wantUsage(t, "translate/"+pair+".stream.usage"); usage != want {
+			if want := wantUsage(t, "translate/"+pair+".stream.usage"); counts(usage) != want {
 				t.Errorf("%s stream usage %+v, want %+v", pair, usage, want)
 			}
 			w.Reset()
@@ -609,7 +609,7 @@ func TestTranslationGoldens(t *testing.T) {
 			} else if want := fixture(t, "translate/"+pair+".events.sse"); !bytes.Equal(w.Bytes(), want) {
 				t.Errorf("%s events:\n got %s\nwant %s", pair, w.Bytes(), want)
 			}
-			if want := wantUsage(t, "translate/"+pair+".events.usage"); usage != want {
+			if want := wantUsage(t, "translate/"+pair+".events.usage"); counts(usage) != want {
 				t.Errorf("%s events usage %+v, want %+v", pair, usage, want)
 			}
 		}
@@ -649,7 +649,7 @@ func TestLuxRoundTripIsLossless(t *testing.T) {
 	// own bytes semantically: the same usage on both legs.
 	same := open(t, ir.DialectLux, ir.DialectLux)
 	_, _, usage, err := same.Response(fixture(t, "fixtures/lux.response.json"), ResponseOptions{})
-	if err != nil || usage != (Usage{Input: 7, Output: 1, Reasoning: 1}) {
+	if err != nil || counts(usage) != (Usage{Input: 7, Output: 1, Reasoning: 1}) {
 		t.Errorf("lux response %+v %v", usage, err)
 	}
 }

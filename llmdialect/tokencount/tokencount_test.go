@@ -58,3 +58,15 @@ func TestEstimateNeverZero(t *testing.T) {
 		t.Fatalf("tiny estimate = %d", got)
 	}
 }
+
+func TestBytesIsTheMeasureOfText(t *testing.T) {
+	for n, want := range map[int64]int64{-1: 0, 0: 0, 1: 1, 7: 1, 8: 2, 4000: 1000} {
+		if got := Bytes(n); got != want {
+			t.Errorf("Bytes(%d) = %d, want %d", n, got, want)
+		}
+	}
+	req := &ir.Request{System: []ir.Block{{Type: ir.BlockText, Text: strings.Repeat("a", 401)}}}
+	if got := Estimate(req); got != Bytes(401) {
+		t.Errorf("Estimate = %d, Bytes = %d", got, Bytes(401))
+	}
+}

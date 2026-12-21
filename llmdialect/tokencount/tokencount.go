@@ -5,8 +5,8 @@
 // without a model tokenizer. It exists for count_tokens emulation when
 // the backend dialect has no counting endpoint: the estimate targets
 // the right order of magnitude (harness context-window bookkeeping),
-// not billing accuracy: metering always uses the backend's reported
-// usage, never this.
+// not billing accuracy. Metering uses the usage the backend reported, and
+// falls back to an estimate only for an answer that came with none.
 package tokencount
 
 import (
@@ -70,13 +70,14 @@ func blockTokens(blk ir.Block) int64 {
 	return 0
 }
 
-func textTokens(s string) int64 {
-	if s == "" {
+func textTokens(s string) int64 { return Bytes(int64(len(s))) }
+
+// Bytes returns the approximate token count of n bytes of text: zero for
+// none, and at least one otherwise. It is the measure Estimate applies to a
+// text, for a caller that counted a text as it passed and did not keep it.
+func Bytes(n int64) int64 {
+	if n <= 0 {
 		return 0
 	}
-	n := int64(len(s)) / bytesPerToken
-	if n == 0 {
-		n = 1
-	}
-	return n
+	return max(n/bytesPerToken, 1)
 }

@@ -19,6 +19,26 @@ under **Removed** or **Changed** with what to do about it.
   circuit back when the probe ended without a result, such as a caller that
   went away. Call it wherever an admitted operation records neither success
   nor failure; without it the circuit stays shut for every later caller.
+- **`bridge.Usage.Reported` and `bridge.Usage.OutputEstimate`.** Every usage
+  the bridge returns, from `Response`, `Stream`, `StreamResponse`, `UsageOf`
+  and a `UsageScanner`, now says whether the upstream reported any, and about
+  how many tokens the output that was delivered holds. A meter can settle on
+  the estimate when an answer came without usage or a stream broke off.
+  `tokencount.Bytes` is the measure behind it.
+
+### Changed
+
+- **`bridge.Usage.Output` counts Gemini's thinking tokens**, which Google
+  reports beside the candidates, so Output means the same for every wire.
+  Input counts the tokens Gemini's own tools added to the prompt.
+- A translated answer whose usage is all zeros counts as one that reported
+  none.
+
+### Fixed
+
+- **The usage of a Responses API answer is read**, whole and streamed. The
+  bridge knew only the member names of Chat Completions, so `UsageOf` and
+  `UsageScanner` reported none.
 
 ## v0.117.0 - 2026-11-16
 

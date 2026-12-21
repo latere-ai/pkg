@@ -36,6 +36,13 @@ func fixtureIfPresent(t *testing.T, rel string) []byte {
 	return b
 }
 
+// counts is u's five counts alone, for a test that is not about whether the
+// upstream reported them or how much output was delivered.
+func counts(u Usage) Usage {
+	u.Reported, u.OutputEstimate = false, 0
+	return u
+}
+
 // checkError is the fuzz invariant on a failure: an *Error with a code
 // and a sentence, and a scope for DecodeRequest.
 func checkError(t *testing.T, err error) {

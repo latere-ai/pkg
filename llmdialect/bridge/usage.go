@@ -9,15 +9,28 @@ import (
 
 	"latere.ai/x/pkg/llmdialect/internal/wirejson"
 	"latere.ai/x/pkg/llmdialect/ir"
+	"latere.ai/x/pkg/llmdialect/tokencount"
 )
 
 // Usage is one dialect's usage members, normalized: Input never counts
 // cache reads or cache writes, which OpenAI, OpenRouter and Google fold
-// into their prompt total and Anthropic reports beside it, so the five
+// into their prompt total and Anthropic reports beside it, and Output
+// counts the reasoning, which Google reports beside it, so the five
 // numbers add up the same way whatever answered. Every member is
 // floored at zero.
 type Usage struct {
 	Input, Output, CachedInput, CacheWrite, Reasoning int64
+
+	// Reported is whether the upstream reported any usage. When it is
+	// false the five counts are zero and say nothing about the answer.
+	Reported bool
+	// OutputEstimate is about how many tokens the text, the thinking and
+	// the tool arguments that were delivered hold, by the measure of
+	// CountTokensFor and not by the model's tokenizer. A meter settles on
+	// it when Reported is false. For a stream that broke off it settles on
+	// the larger of Output and OutputEstimate, since a dialect may report
+	// a first output count before the output.
+	OutputEstimate int64
 }
 
 // parts is the usage members of one dialect as they appear on the wire,
@@ -26,7 +39,12 @@ type Usage struct {
 // member that appeared can be a last value.
 type parts struct {
 	prompt, completion, cached, cacheWrite, reasoning *int64
-	subtractCached                                    bool // openai and google report a prompt total that includes cache reads and writes
+
+	toolPrompt        *int64 // google reports the input its own tools added beside the prompt
+	subtractCached    bool   // openai and google report a prompt total that includes cache reads and writes
+	reasoningIsBeside bool   // google reports thoughts beside the candidates and not within them
+
+	delivered int64 // bytes of output seen, for Usage.OutputEstimate
 }
 
 // wireUsage is every dialect's usage object in one struct, so one decode
@@ -42,8 +60,15 @@ type wireUsage struct {
 		ReasoningTokens *int64 `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details"`
 
-	InputTokens              *int64 `json:"input_tokens"`
-	OutputTokens             *int64 `json:"output_tokens"`
+	InputTokens        *int64 `json:"input_tokens"`
+	OutputTokens       *int64 `json:"output_tokens"`
+	InputTokensDetails *struct {
+		CachedTokens     *int64 `json:"cached_tokens"`
+		CacheWriteTokens *int64 `json:"cache_write_tokens"` // OpenRouter's extension
+	} `json:"input_tokens_details"` // the Responses API's
+	OutputTokensDetails *struct {
+		ReasoningTokens *int64 `json:"reasoning_tokens"`
+	} `json:"output_tokens_details"` // the Responses API's
 	CacheReadInputTokens     *int64 `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens *int64 `json:"cache_creation_input_tokens"`
 	CacheWriteInputTokens    *int64 `json:"cache_write_input_tokens"`
@@ -53,16 +78,22 @@ type wireUsage struct {
 	CandidatesTokenCount    *int64 `json:"candidatesTokenCount"`
 	CachedContentTokenCount *int64 `json:"cachedContentTokenCount"`
 	ThoughtsTokenCount      *int64 `json:"thoughtsTokenCount"`
+	ToolUsePromptTokenCount *int64 `json:"toolUsePromptTokenCount"`
 }
 
 // wireEnvelope is where a usage object sits: usage on a body or a frame,
-// message.usage on an Anthropic message_start, usageMetadata on Google.
+// message.usage on an Anthropic message_start, response.usage on the frame
+// that ends a Responses API stream, usageMetadata on Google.
 type wireEnvelope struct {
+	wireOutput
 	Usage         *wireUsage `json:"usage"`
 	UsageMetadata *wireUsage `json:"usageMetadata"`
 	Message       *struct {
 		Usage *wireUsage `json:"usage"`
 	} `json:"message"`
+	Response *struct {
+		Usage *wireUsage `json:"usage"`
+	} `json:"response"`
 }
 
 // merge takes every member present in data into p, so a later frame's
@@ -81,6 +112,10 @@ func (p *parts) merge(w Wire, data []byte) {
 	if env.Message != nil && env.Message.Usage != nil {
 		p.mergeUsage(w, env.Message.Usage)
 	}
+	if env.Response != nil && env.Response.Usage != nil {
+		p.mergeUsage(w, env.Response.Usage)
+	}
+	p.delivered += env.wireOutput.len(w)
 }
 
 func set(dst **int64, src *int64) {
@@ -92,7 +127,19 @@ func set(dst **int64, src *int64) {
 func (p *parts) mergeUsage(w Wire, u *wireUsage) {
 	switch w {
 	case WireOpenAI:
+		// The Responses API names the members differently from Chat
+		// Completions. A body that carries both sets is a Chat one from a
+		// provider that adds the other, so Chat's are read last.
 		p.subtractCached = true
+		set(&p.prompt, u.InputTokens)
+		set(&p.completion, u.OutputTokens)
+		if u.InputTokensDetails != nil {
+			set(&p.cached, u.InputTokensDetails.CachedTokens)
+			set(&p.cacheWrite, u.InputTokensDetails.CacheWriteTokens)
+		}
+		if u.OutputTokensDetails != nil {
+			set(&p.reasoning, u.OutputTokensDetails.ReasoningTokens)
+		}
 		set(&p.prompt, u.PromptTokens)
 		set(&p.completion, u.CompletionTokens)
 		if u.PromptTokensDetails != nil {
@@ -108,11 +155,12 @@ func (p *parts) mergeUsage(w Wire, u *wireUsage) {
 		set(&p.cached, u.CacheReadInputTokens)
 		set(&p.cacheWrite, u.CacheCreationInputTokens)
 	case WireGoogle:
-		p.subtractCached = true
+		p.subtractCached, p.reasoningIsBeside = true, true
 		set(&p.prompt, u.PromptTokenCount)
 		set(&p.completion, u.CandidatesTokenCount)
 		set(&p.cached, u.CachedContentTokenCount)
 		set(&p.reasoning, u.ThoughtsTokenCount)
+		set(&p.toolPrompt, u.ToolUsePromptTokenCount)
 	case WireLux:
 		set(&p.prompt, u.InputTokens)
 		set(&p.completion, u.OutputTokens)
@@ -132,21 +180,26 @@ func deref(p *int64) int64 {
 }
 
 // usage folds the parts into a Usage: input excludes cache reads and
-// cache writes on the wires that fold them in, floored at zero. ok is
-// false when no usage member appeared at all.
+// cache writes on the wires that fold them in, floored at zero, and
+// counts what the upstream's own tools added. ok is false when no usage
+// member appeared at all, and the output estimate stands either way.
 func (p parts) usage() (Usage, bool) {
-	if p.prompt == nil && p.completion == nil && p.cached == nil && p.cacheWrite == nil && p.reasoning == nil {
-		return Usage{}, false
+	u := Usage{OutputEstimate: tokencount.Bytes(p.delivered)}
+	if p.prompt == nil && p.completion == nil && p.cached == nil && p.cacheWrite == nil && p.reasoning == nil && p.toolPrompt == nil {
+		return u, false
 	}
-	u := Usage{
-		Input:       deref(p.prompt),
-		Output:      deref(p.completion),
-		CachedInput: deref(p.cached),
-		CacheWrite:  deref(p.cacheWrite),
-		Reasoning:   deref(p.reasoning),
-	}
+	u.Reported = true
+	u.Input = deref(p.prompt)
+	u.Output = deref(p.completion)
+	u.CachedInput = deref(p.cached)
+	u.CacheWrite = deref(p.cacheWrite)
+	u.Reasoning = deref(p.reasoning)
 	if p.subtractCached {
 		u.Input = max(u.Input-u.CachedInput-u.CacheWrite, 0)
+	}
+	u.Input += deref(p.toolPrompt)
+	if p.reasoningIsBeside {
+		u.Output += u.Reasoning
 	}
 	return u, true
 }
@@ -156,12 +209,16 @@ func (p parts) usage() (Usage, bool) {
 // member reported later replaces one reported earlier, while a zero
 // never erases a value already reported. A cache count the IR has none
 // of counts as zero here: Usage is the floored total a meter wants,
-// not the report.
+// not the report. A usage of zeros alone is no report: it is what a codec
+// writes for an upstream that reported none, and no answer costs nothing.
 func (p *parts) fromIR(u *ir.Usage) {
 	if u == nil {
 		return
 	}
 	in, out, cached, write, reasoning := u.InputTokens, u.OutputTokens, deref(u.CacheReadInputTokens), deref(u.CacheWriteInputTokens), u.ReasoningTokens
+	if in <= 0 && out <= 0 && cached == 0 && write == 0 && reasoning <= 0 {
+		return
+	}
 	if in > 0 || p.prompt == nil {
 		p.prompt = &in
 	}
@@ -181,7 +238,8 @@ func (p *parts) fromIR(u *ir.Usage) {
 
 // UsageOf reads the usage members off one whole body of the wire:
 // usage, usageMetadata, or message.usage, wherever that wire puts them.
-// ok is false when the body carries none of the wire's members.
+// ok is false when the body carries none of the wire's members, and then
+// only the usage's OutputEstimate says something.
 func UsageOf(w Wire, body []byte) (Usage, bool) {
 	var p parts
 	p.merge(w, body)
@@ -243,7 +301,8 @@ func (s *UsageScanner) Close() {
 }
 
 // Usage is the last value of each member across the stream so far, and
-// false when no member has appeared.
+// false when no member has appeared; OutputEstimate covers the output
+// relayed so far either way.
 func (s *UsageScanner) Usage() (Usage, bool) { return s.parts.usage() }
 
 func (s *UsageScanner) writeSSE(p []byte) {
