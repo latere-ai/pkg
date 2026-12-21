@@ -50,6 +50,8 @@ under **Removed** or **Changed** with what to do about it.
   Completions decoder without a finish reason or `[DONE]`, as the Responses
   and Lux decoders do. A runtime that closes without `[DONE]` is still read,
   as long as it sent a finish reason.
+- **`authz/server` reads the bearer as `bearer.FromRequest` does**: the scheme
+  has no case, and space around the token is dropped.
 
 ### Removed
 

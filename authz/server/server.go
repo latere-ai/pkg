@@ -57,7 +57,6 @@ package server
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -71,6 +70,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"latere.ai/x/pkg/authz"
+	"latere.ai/x/pkg/bearer"
 	"latere.ai/x/pkg/httpjson"
 )
 
@@ -420,16 +420,13 @@ func (h *handler) failed(w http.ResponseWriter, r *http.Request, action string, 
 // its successor, in constant time and with no early exit, so a rotation
 // is two deploys and no outage. An unconfigured endpoint accepts nothing.
 func (h *handler) bearerOK(r *http.Request) bool {
-	presented, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || presented == "" {
+	presented, ok := bearer.FromRequest(r)
+	if !ok {
 		return false
 	}
 	match := false
 	for _, want := range []string{h.bearer, h.bearerNext} {
-		if want == "" {
-			continue
-		}
-		if subtle.ConstantTimeCompare([]byte(presented), []byte(want)) == 1 {
+		if want != "" && bearer.Equal(presented, want) {
 			match = true
 		}
 	}

@@ -165,9 +165,10 @@ func TestTheBearerIsTheCurrentOneOrItsSuccessor(t *testing.T) {
 		{"the token with no scheme", bearer, next, bearer, http.StatusUnauthorized},
 		{"another scheme", bearer, next, "Basic " + bearer, http.StatusUnauthorized},
 		{"the scheme with no token", bearer, next, "Bearer ", http.StatusUnauthorized},
-		// net/textproto trims a header's outer whitespace, so only an
-		// inner space reaches the handler; it is not trimmed away either.
-		{"a padded token", bearer, next, "Bearer  " + bearer, http.StatusUnauthorized},
+		// The scheme has no case, and the space around the token is not
+		// part of it (package bearer).
+		{"the scheme in lower case", bearer, next, "bearer " + bearer, http.StatusOK},
+		{"a padded token", bearer, next, "Bearer  " + bearer, http.StatusOK},
 		{"an endpoint configured with neither", "", "", "Bearer " + bearer, http.StatusUnauthorized},
 		{"an endpoint configured with neither, no header", "", "", "", http.StatusUnauthorized},
 	} {
