@@ -247,3 +247,23 @@ func FuzzPrefixCacheKeys(f *testing.F) {
 		}
 	})
 }
+
+func TestReasoningAsEffort(t *testing.T) {
+	for _, c := range []struct {
+		r      Reasoning
+		want   Effort
+		banded bool
+	}{
+		{Reasoning{}, "", false},
+		{Reasoning{Effort: "xhigh"}, "xhigh", false},
+		{Reasoning{BudgetTokens: 1}, EffortLow, true},
+		{Reasoning{BudgetTokens: 2048}, EffortLow, true},
+		{Reasoning{BudgetTokens: 2049}, EffortMedium, true},
+		{Reasoning{BudgetTokens: 8192}, EffortMedium, true},
+		{Reasoning{BudgetTokens: 8193}, EffortHigh, true},
+	} {
+		if got, banded := c.r.AsEffort(); got != c.want || banded != c.banded {
+			t.Errorf("%+v.AsEffort() = %q %v, want %q %v", c.r, got, banded, c.want, c.banded)
+		}
+	}
+}

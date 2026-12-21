@@ -240,13 +240,37 @@ const (
 	EffortHigh    Effort = "high"
 )
 
-// Reasoning configures extended thinking. Exactly one of Effort
+// Reasoning configures extended thinking. At most one of Effort
 // (OpenAI style) or BudgetTokens (Anthropic style) is set by a
-// decoder; encoders map between them by the banding documented in the
-// codec packages.
+// decoder. With neither, reasoning is asked for and its strength is
+// left to the model.
 type Reasoning struct {
 	Effort       Effort
 	BudgetTokens int64
+}
+
+// The token budgets up to which AsEffort answers low and medium.
+const (
+	budgetForEffortLow    = 2048
+	budgetForEffortMedium = 8192
+)
+
+// AsEffort is r on the effort scale, for a dialect that has no token
+// budget. An effort is answered as it is, and "" when r names no
+// strength, which the encoder leaves out. A budget is banded, and banded
+// reports that the answer stands in for one: the encoder records
+// LossThinkingBudget.
+func (r Reasoning) AsEffort() (e Effort, banded bool) {
+	switch {
+	case r.Effort != "" || r.BudgetTokens <= 0:
+		return r.Effort, false
+	case r.BudgetTokens <= budgetForEffortLow:
+		return EffortLow, true
+	case r.BudgetTokens <= budgetForEffortMedium:
+		return EffortMedium, true
+	default:
+		return EffortHigh, true
+	}
 }
 
 // LogProb is a natural-log probability that survives JSON. A token the

@@ -40,6 +40,11 @@ under **Removed** or **Changed** with what to do about it.
   down included. A refresh token the issuer no longer takes now wraps
   `ErrSessionExpired`, and any other failure wraps neither, so a caller can
   say that the switch can be tried again.
+- **A translated request asks for the reasoning its caller asked for.** Toward
+  Anthropic, `none` sends no thinking and the lowest effort, `max` passes
+  through, and a value the API does not have leaves the effort to the model
+  and is reported as a loss; all three were sent as `high`. Toward OpenAI,
+  adaptive thinking without an effort sends no effort, where it sent `low`.
 
 ### Fixed
 

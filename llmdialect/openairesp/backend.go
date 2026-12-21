@@ -38,31 +38,8 @@ func NewBackend() *Backend { return &Backend{} }
 // Name returns the dialect name.
 func (*Backend) Name() ir.Dialect { return DialectName }
 
-// Effort banding thresholds for Anthropic-style token budgets (mirrors
-// openaichat).
-const (
-	effortLowMaxBudget    = 2048
-	effortMediumMaxBudget = 8192
-)
-
 // maxUserLen is the Responses API cap on the `user` field.
 const maxUserLen = 64
-
-func reasoningEffort(req *ir.Request) string {
-	r := req.Reasoning
-	if r.Effort != "" {
-		return string(r.Effort)
-	}
-	req.Loss.Add(ir.LossThinkingBudget)
-	switch {
-	case r.BudgetTokens <= effortLowMaxBudget:
-		return string(ir.EffortLow)
-	case r.BudgetTokens <= effortMediumMaxBudget:
-		return string(ir.EffortMedium)
-	default:
-		return string(ir.EffortHigh)
-	}
-}
 
 // EncodeRequest renders the IR request as a Responses API body.
 func (*Backend) EncodeRequest(req *ir.Request) ([]byte, error) {
@@ -140,7 +117,13 @@ func (*Backend) EncodeRequest(req *ir.Request) ([]byte, error) {
 		req.Loss.Add(ir.LossStopSequences)
 	}
 	if req.Reasoning != nil {
-		body["reasoning"] = map[string]any{"effort": reasoningEffort(req)}
+		effort, banded := req.Reasoning.AsEffort()
+		if banded {
+			req.Loss.Add(ir.LossThinkingBudget)
+		}
+		if effort != "" {
+			body["reasoning"] = map[string]any{"effort": effort}
+		}
 	}
 	if req.Schema != nil {
 		format := map[string]any{"type": "json_schema", "name": req.Schema.Name, "schema": req.Schema.Schema}

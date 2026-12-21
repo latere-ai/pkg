@@ -182,14 +182,14 @@ func (b *Backend) EncodeRequest(req *ir.Request) ([]byte, error) {
 		// Newer Claude models (opus-4.7/4.8, sonnet-5, fable-5) reject the
 		// deprecated thinking:{enabled, budget_tokens} and require
 		// thinking:{adaptive} + output_config.effort; older models accept
-		// adaptive too, so emit it uniformly.
-		body["thinking"] = map[string]any{"type": "adaptive"}
-		oc, _ := body["output_config"].(map[string]any)
-		if oc == nil {
-			oc = map[string]any{}
+		// adaptive too, so emit it uniformly. A caller who asked for no
+		// reasoning gets no thinking member.
+		if req.Reasoning.Effort != effortNone {
+			body["thinking"] = map[string]any{"type": "adaptive"}
 		}
-		oc["effort"] = outputConfigEffort(req)
-		body["output_config"] = oc
+		if effort := outputConfigEffort(req); effort != "" {
+			body["output_config"] = map[string]any{"effort": effort}
+		}
 	}
 	if req.Schema != nil {
 		// Structured output rides under output_config.format; the
@@ -210,47 +210,32 @@ func (b *Backend) EncodeRequest(req *ir.Request) ([]byte, error) {
 	return json.Marshal(body, wirejson.Out)
 }
 
-// Budget→effort banding thresholds for Anthropic-style callers, now
-// that the adaptive API is effort-based rather than budget-based.
-const (
-	budgetForEffortLow    = 2048
-	budgetForEffortMedium = 8192
-)
+// effortNone is the OpenAI effort of a caller who wants no reasoning.
+const effortNone ir.Effort = "none"
 
-// outputConfigEffort maps an IR reasoning config to an output_config
-// effort value ("low"/"medium"/"high"; the API also accepts "xhigh").
-// An OpenAI-style effort passes straight through (lossless); "minimal"
-// has no API equivalent and maps to "low" (recorded); an Anthropic-style
-// budget bands to an effort (recorded as an approximation); reasoning
-// enabled with neither defaults to "high".
-func outputConfigEffort(req *ir.Request) string {
-	switch req.Reasoning.Effort {
-	case ir.EffortLow:
-		return "low"
-	case ir.EffortMedium:
-		return "medium"
-	case ir.EffortHigh:
-		return "high"
-	case "xhigh":
-		return "xhigh"
-	case ir.EffortMinimal:
+// outputConfigEffort is the output_config effort for a request's
+// reasoning, "" to leave the model's own default. The values the API has
+// pass through, and a token budget is banded.
+//
+// "minimal" has no equivalent and becomes "low", the least the API has.
+// So does "none": the newest models refuse thinking:{disabled} and think
+// whether or not the request has a thinking member, so the lowest effort
+// is as near to none as every one of them takes. Both are recorded, as is
+// a value that is not known here, which is left out.
+func outputConfigEffort(req *ir.Request) ir.Effort {
+	effort, banded := req.Reasoning.AsEffort()
+	if banded {
+		req.Loss.Add(ir.LossThinkingBudget)
+	}
+	switch effort {
+	case "", ir.EffortLow, ir.EffortMedium, ir.EffortHigh, "xhigh", "max":
+		return effort
+	case ir.EffortMinimal, effortNone:
 		req.Loss.Add(ir.LossReasoningEffort)
-		return "low"
-	case "":
-		if b := req.Reasoning.BudgetTokens; b > 0 {
-			req.Loss.Add(ir.LossThinkingBudget)
-			switch {
-			case b <= budgetForEffortLow:
-				return "low"
-			case b <= budgetForEffortMedium:
-				return "medium"
-			default:
-				return "high"
-			}
-		}
-		return "high"
+		return ir.EffortLow
 	default:
-		return "high"
+		req.Loss.Add(ir.LossReasoningEffort)
+		return ""
 	}
 }
 

@@ -227,6 +227,11 @@ func TestEncodeRequestReasoning(t *testing.T) {
 			t.Fatal("budget approximation must be recorded as loss")
 		}
 	}
+	// Reasoning asked for without a strength leaves it to the model.
+	req = base(&ir.Reasoning{})
+	if got, ok := encode(t, req, BackendOptions{})["reasoning_effort"]; ok || len(req.Loss.Fields()) != 0 {
+		t.Fatalf("no strength → %v, loss %v; want no member and no loss", got, req.Loss.Fields())
+	}
 }
 
 func TestEncodeRequestSchemaAndMaxCompletionTokens(t *testing.T) {

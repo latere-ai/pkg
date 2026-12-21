@@ -158,7 +158,13 @@ func (b *Backend) EncodeRequest(req *ir.Request) ([]byte, error) {
 		body["stop"] = stop
 	}
 	if req.Reasoning != nil {
-		body["reasoning_effort"] = reasoningEffort(req)
+		effort, banded := req.Reasoning.AsEffort()
+		if banded {
+			req.Loss.Add(ir.LossThinkingBudget)
+		}
+		if effort != "" {
+			body["reasoning_effort"] = effort
+		}
 	}
 	if req.Schema != nil {
 		js := map[string]any{"name": req.Schema.Name, "schema": req.Schema.Schema}
@@ -193,32 +199,6 @@ func (b *Backend) EncodeRequest(req *ir.Request) ([]byte, error) {
 		body["stream_options"] = map[string]any{"include_usage": true}
 	}
 	return json.Marshal(body, wirejson.Out)
-}
-
-// Effort banding thresholds for Anthropic-style token budgets.
-const (
-	effortLowMaxBudget    = 2048
-	effortMediumMaxBudget = 8192
-)
-
-// reasoningEffort maps an IR reasoning config to the OpenAI effort
-// scale. Anthropic-style token budgets band by the thresholds above.
-// The banding is an approximation, so the budget is recorded as a
-// loss.
-func reasoningEffort(req *ir.Request) string {
-	r := req.Reasoning
-	if r.Effort != "" {
-		return string(r.Effort)
-	}
-	req.Loss.Add(ir.LossThinkingBudget)
-	switch {
-	case r.BudgetTokens <= effortLowMaxBudget:
-		return string(ir.EffortLow)
-	case r.BudgetTokens <= effortMediumMaxBudget:
-		return string(ir.EffortMedium)
-	default:
-		return string(ir.EffortHigh)
-	}
 }
 
 // takesCacheControl reports whether the cache hints of a request for a

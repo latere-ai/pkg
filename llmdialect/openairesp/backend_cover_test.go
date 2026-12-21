@@ -16,17 +16,20 @@ import (
 	"latere.ai/x/pkg/llmdialect/ir"
 )
 
-// reasoningEffort banding over Anthropic-style token budgets, plus the
-// explicit-effort short-circuit.
+// An effort passes through, an Anthropic-style token budget is banded and
+// recorded, and reasoning without a strength sends none.
 func TestBackendReasoningEffortBanding(t *testing.T) {
 	cases := []struct {
 		r    ir.Reasoning
-		want string
+		want any
+		loss bool
 	}{
-		{ir.Reasoning{Effort: ir.EffortMedium}, "medium"},
-		{ir.Reasoning{BudgetTokens: 1000}, "low"},
-		{ir.Reasoning{BudgetTokens: 5000}, "medium"},
-		{ir.Reasoning{BudgetTokens: 20000}, "high"},
+		{ir.Reasoning{Effort: ir.EffortMedium}, "medium", false},
+		{ir.Reasoning{Effort: "none"}, "none", false},
+		{ir.Reasoning{BudgetTokens: 1000}, "low", true},
+		{ir.Reasoning{BudgetTokens: 5000}, "medium", true},
+		{ir.Reasoning{BudgetTokens: 20000}, "high", true},
+		{ir.Reasoning{}, nil, false},
 	}
 	for _, c := range cases {
 		req := &ir.Request{Model: "m", Reasoning: &c.r,
@@ -36,9 +39,12 @@ func TestBackendReasoningEffortBanding(t *testing.T) {
 			t.Fatal(err)
 		}
 		body := mustJSON(t, raw)
-		got := body["reasoning"].(map[string]any)["effort"]
-		if got != c.want {
-			t.Errorf("budget %+v: effort = %v, want %v", c.r, got, c.want)
+		reasoning, _ := body["reasoning"].(map[string]any)
+		if got := reasoning["effort"]; got != c.want || (reasoning != nil) != (c.want != nil) {
+			t.Errorf("%+v: reasoning = %v, want effort %v", c.r, body["reasoning"], c.want)
+		}
+		if got := slices.Contains(req.Loss.Fields(), ir.LossThinkingBudget); got != c.loss {
+			t.Errorf("%+v: loss = %v", c.r, req.Loss.Fields())
 		}
 	}
 }

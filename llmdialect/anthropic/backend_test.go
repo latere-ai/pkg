@@ -193,7 +193,7 @@ func TestBackendEncodeThinkingAdaptive(t *testing.T) {
 		}
 	}
 	// Effort passes straight through (lossless — no banding).
-	for effort, want := range map[ir.Effort]string{ir.EffortLow: "low", ir.EffortMedium: "medium", ir.EffortHigh: "high"} {
+	for effort, want := range map[ir.Effort]string{ir.EffortLow: "low", ir.EffortMedium: "medium", ir.EffortHigh: "high", "xhigh": "xhigh", "max": "max"} {
 		req := base(&ir.Reasoning{Effort: effort})
 		got := encodeBack(t, req, BackendOptions{})
 		assertShape(t, got, want)
@@ -217,8 +217,29 @@ func TestBackendEncodeThinkingAdaptive(t *testing.T) {
 			t.Fatalf("budget %d banding must record a loss", budget)
 		}
 	}
-	// Reasoning enabled with neither effort nor budget defaults to high.
-	assertShape(t, encodeBack(t, base(&ir.Reasoning{}), BackendOptions{}), "high")
+	// Reasoning asked for without a strength leaves the strength to the
+	// model, which loses nothing. An effort this codec does not know is left
+	// to the model too, and is a loss.
+	for effort, loss := range map[ir.Effort]bool{"": false, "ultra": true} {
+		req := base(&ir.Reasoning{Effort: effort})
+		got := encodeBack(t, req, BackendOptions{})
+		if th, _ := got["thinking"].(map[string]any); th["type"] != "adaptive" || got["output_config"] != nil {
+			t.Fatalf("effort %q: thinking %v, output_config %v; want adaptive and no effort", effort, got["thinking"], got["output_config"])
+		}
+		if slices.Contains(req.Loss.Fields(), "reasoning_effort") != loss {
+			t.Fatalf("effort %q: loss = %v", effort, req.Loss.Fields())
+		}
+	}
+	// A caller who wants no reasoning is not given thinking, and a model that
+	// thinks regardless is asked for the least of it.
+	req = base(&ir.Reasoning{Effort: "none"})
+	got = encodeBack(t, req, BackendOptions{})
+	if oc, _ := got["output_config"].(map[string]any); got["thinking"] != nil || oc["effort"] != "low" {
+		t.Fatalf("none: thinking %v, output_config %v; want no thinking and low", got["thinking"], got["output_config"])
+	}
+	if !slices.Contains(req.Loss.Fields(), "reasoning_effort") {
+		t.Fatal("none→low must be a recorded loss")
+	}
 }
 
 func TestBackendEncodeThinkingReplayPolicy(t *testing.T) {
