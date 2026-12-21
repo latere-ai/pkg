@@ -727,3 +727,38 @@ func TestStreamAnEventTheCallersDialectHasNotIsNotAFailedWrite(t *testing.T) {
 		t.Fatalf("the caller was not told:\n%s", out.String())
 	}
 }
+
+// TestStreamCarriesAnAnswerWithRedactedThinking: an answer whose thinking the
+// backend encrypted is delivered in every dialect, and the encrypted block is
+// kept where the dialect has a member for it.
+func TestStreamCarriesAnAnswerWithRedactedThinking(t *testing.T) {
+	stream := `data: {"type":"message_start","message":{"id":"m","model":"c"}}` + "\n\n" +
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"c2VhbGVk"}}` + "\n\n" +
+		`data: {"type":"content_block_stop","index":0}` + "\n\n" +
+		`data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}` + "\n\n" +
+		`data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"the answer"}}` + "\n\n" +
+		`data: {"type":"content_block_stop","index":1}` + "\n\n" +
+		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9}}` + "\n\n" +
+		`data: {"type":"message_stop"}` + "\n\n"
+	whole := `{"id":"m","type":"message","role":"assistant","model":"c","stop_reason":"end_turn","usage":{"output_tokens":9},"content":[{"type":"redacted_thinking","data":"c2VhbGVk"},{"type":"text","text":"the answer"}]}`
+	for from, kept := range map[ir.Dialect]bool{
+		ir.DialectAnthropicMessages: true,
+		ir.DialectLux:               true,
+		ir.DialectOpenAIChat:        false,
+		ir.DialectOpenAIResponses:   false,
+	} {
+		b := open(t, from, ir.DialectAnthropicMessages)
+		var streamed, reemitted bytes.Buffer
+		if _, err := b.Stream(&streamed, strings.NewReader(stream), StreamOptions{}); err != nil {
+			t.Errorf("%s: %v", from, err)
+		}
+		if _, err := b.StreamResponse(&reemitted, []byte(whole), StreamOptions{}); err != nil {
+			t.Errorf("%s, re-emitted: %v", from, err)
+		}
+		for _, out := range []string{streamed.String(), reemitted.String()} {
+			if !strings.Contains(out, "the answer") || strings.Contains(out, "c2VhbGVk") != kept {
+				t.Errorf("%s, want the answer and the encrypted block %v:\n%s", from, kept, out)
+			}
+		}
+	}
+}

@@ -596,6 +596,8 @@ func encodeStreamBlockHeader(b *ir.Block) (map[string]any, error) {
 		return map[string]any{"type": "tool_use", "id": b.ToolUse.ID, "name": b.ToolUse.Name, "input": map[string]any{}}, nil
 	case ir.BlockThinking:
 		return map[string]any{"type": "thinking", "thinking": ""}, nil
+	case ir.BlockRedactedThinking:
+		return map[string]any{"type": "redacted_thinking", "data": b.Redacted}, nil
 	default:
 		return nil, fmt.Errorf("anthropic: block type %q not streamable", b.Type)
 	}

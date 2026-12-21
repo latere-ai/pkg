@@ -694,6 +694,11 @@ func (e *eventEncoder) Encode(ev ir.Event) error {
 			})
 		case ir.BlockOpaque:
 			return e.openOpaque(*ev.Block)
+		case ir.BlockRedactedThinking:
+			// Encrypted for the backend that produced it: this dialect has
+			// no item for it, here as in a whole response, and its
+			// block_stop closes nothing.
+			return nil
 		default:
 			return fmt.Errorf("openairesp: block type %q not streamable", ev.Block.Type)
 		}

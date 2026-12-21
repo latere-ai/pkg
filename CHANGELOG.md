@@ -81,6 +81,9 @@ under **Removed** or **Changed** with what to do about it.
 - **`bridge.Stream` reports an event the caller's dialect cannot carry as
   `StreamFailed`**, with the error frame, and keeps `WriteFailed` for a write
   to the caller that failed.
+- **A streamed answer with redacted thinking reaches a Messages and a Responses
+  API caller.** The Messages stream carries the block, the Responses stream
+  leaves it out, as both do in an answer that is not streamed.
 
 ## v0.117.0 - 2026-11-16
 
