@@ -189,6 +189,26 @@ func TestGateway_H1RequestHeadIsBounded(t *testing.T) {
 	}
 }
 
+// TestGateway_BrokenOffResponseIsNotComplete: the workload can tell half an
+// answer from a whole one, whichever protocol it speaks.
+func TestGateway_BrokenOffResponseIsNotComplete(t *testing.T) {
+	eachProtocol(t, func(t *testing.T, h2 bool) {
+		u, ca, _, proxy := gatewayFor(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "the first half")
+			_ = http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		}), false)
+		resp, err := clientFor(t, h2, u, ca, proxy).Get(u.server.URL + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if got, err := io.ReadAll(resp.Body); err == nil {
+			t.Fatalf("read %q as a whole answer", got)
+		}
+	})
+}
+
 // stubBody is a body whose end the test decides.
 type stubBody struct {
 	io.Reader

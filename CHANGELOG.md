@@ -46,6 +46,8 @@ under **Removed** or **Changed** with what to do about it.
   read only after the rest of that body, or the connection is closed.
 - **The egress gateway bounds a request's headers on HTTP/1.1** at 1 MiB, as it
   does on HTTP/2, and answers 431 above that.
+- **A response the upstream breaks off reaches an HTTP/2 workload as broken
+  off** and not as a complete, shorter one. HTTP/1.1 already did this.
 - **The usage of a Responses API answer is read**, whole and streamed. The
   bridge knew only the member names of Chat Completions, so `UsageOf` and
   `UsageScanner` reported none.

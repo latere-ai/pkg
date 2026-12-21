@@ -472,7 +472,9 @@ var hopByHopHeaders = []string{
 
 // copyUpstreamResponse writes an upstream response to an HTTP/2 stream: it
 // forwards end-to-end headers, streams the body with a flush per chunk (SSE-safe),
-// and relays trailers (where gRPC-over-h2 status rides).
+// and relays trailers (where gRPC-over-h2 status rides). A body the upstream
+// broke off resets the stream, so the workload does not take the part it has
+// for the whole.
 func copyUpstreamResponse(w http.ResponseWriter, resp *http.Response) {
 	if len(resp.Trailer) > 0 {
 		w.Header().Set("Trailer", strings.Join(slices.Collect(maps.Keys(resp.Trailer)), ", "))
@@ -499,8 +501,11 @@ func copyUpstreamResponse(w http.ResponseWriter, resp *http.Response) {
 				fl.Flush()
 			}
 		}
-		if rerr != nil {
+		if errors.Is(rerr, io.EOF) {
 			break
+		}
+		if rerr != nil {
+			panic(http.ErrAbortHandler)
 		}
 	}
 	for k, vals := range resp.Trailer {
