@@ -14,7 +14,11 @@
 //
 //	cb := circuitbreaker.New(5, 30*time.Second)
 //	if cb.Allow() {
-//	    err := launch()
-//	    if err != nil { cb.RecordFailure() } else { cb.RecordSuccess() }
+//	    err := launch(ctx)
+//	    switch {
+//	    case err == nil: cb.RecordSuccess()
+//	    case ctx.Err() != nil: cb.Release() // the caller left; no verdict
+//	    default: cb.RecordFailure()
+//	    }
 //	}
 package circuitbreaker

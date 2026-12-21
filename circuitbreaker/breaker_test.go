@@ -473,3 +473,34 @@ func TestBreakerAllowsOnlyOneUnresolvedProbe(t *testing.T) {
 		t.Fatal("successful probe did not restore traffic")
 	}
 }
+
+func TestBreakerReleasedProbeLetsTheNextOneRun(t *testing.T) {
+	now := time.Unix(1000, 0)
+	b := New(1, time.Minute, WithClock(func() time.Time { return now }))
+
+	b.Release()
+	if b.State() != Closed || !b.Allow() {
+		t.Fatalf("Release on a closed circuit left it %v", b.State())
+	}
+	b.RecordFailure()
+	b.Release()
+	if b.State() != Open || b.Allow() || b.RetryAfter() != time.Minute {
+		t.Fatalf("Release during the cooldown changed it: state %v, retry after %v", b.State(), b.RetryAfter())
+	}
+
+	now = now.Add(time.Minute)
+	if !b.Allow() {
+		t.Fatal("the probe was refused after the cooldown")
+	}
+	b.Release()
+	if !b.Admits() {
+		t.Fatal("a probe that ended without a result keeps the circuit shut")
+	}
+	if !b.Allow() || b.Allow() {
+		t.Fatal("want exactly one new probe after the release")
+	}
+	b.RecordSuccess()
+	if b.State() != Closed {
+		t.Fatalf("state after the second probe's success = %v", b.State())
+	}
+}

@@ -13,6 +13,13 @@ under **Removed** or **Changed** with what to do about it.
 - Built with Go 1.27.5 and `golang.org/x/net` v0.64.0, which fix GO-2026-7037,
   GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, and GO-2026-7052.
 
+### Added
+
+- **`circuitbreaker.Breaker.Release`** gives the probe slot of a half-open
+  circuit back when the probe ended without a result, such as a caller that
+  went away. Call it wherever an admitted operation records neither success
+  nor failure; without it the circuit stays shut for every later caller.
+
 ## v0.117.0 - 2026-11-16
 
 ### Changed

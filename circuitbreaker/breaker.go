@@ -78,7 +78,10 @@ func New(threshold int, openDuration time.Duration, opts ...Option) *Breaker {
 //   - Open state: returns false unless openDuration has elapsed, in which
 //     case the circuit transitions to half-open and returns true (the probe).
 //   - Half-open state: returns false until the active probe reports success
-//     or failure through RecordSuccess or RecordFailure.
+//     or failure through RecordSuccess or RecordFailure, or gives its slot
+//     back through Release.
+//
+// Every admitted operation must end in one of the three.
 func (b *Breaker) Allow() bool {
 	state := State(b.state.Load())
 	switch state {
@@ -135,6 +138,17 @@ func (b *Breaker) RecordFailure() {
 			b.openAt.Store(b.now().UnixNano())
 		}
 	}
+}
+
+// Release gives the probe slot back without a verdict, for a probe that ended
+// before the dependency answered, such as one whose caller went away. The
+// circuit is open again with its cooldown already spent, so the next Allow
+// probes. In the other states Release does nothing, so every operation that
+// Allow admitted may call it when it has neither result to record. One that
+// was admitted before the circuit opened and ends during a later probe can let
+// a second probe start beside it.
+func (b *Breaker) Release() {
+	b.state.CompareAndSwap(int32(HalfOpen), int32(Open))
 }
 
 // State returns the current circuit state.
