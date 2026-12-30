@@ -10,6 +10,12 @@ under **Removed** or **Changed** with what to do about it.
 
 ## Unreleased
 
+### Changed
+
+- **OpenTelemetry v1.48.0**, whose OTLP exporters are repaired: a malformed
+  exporter header could put a credential into the log, one bad entry could lose
+  others of the same batch, and retries could block an export.
+
 ### Fixed
 
 - **`otel` keeps exporting when a consumer moves to another version of the
