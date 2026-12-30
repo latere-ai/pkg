@@ -10,6 +10,15 @@ under **Removed** or **Changed** with what to do about it.
 
 ## Unreleased
 
+### Fixed
+
+- **`otel` keeps exporting when a consumer moves to another version of the
+  OpenTelemetry SDK.** The package named a schema version of its own. With an SDK
+  that uses another one, such as v1.48.0, starting up logged "resource error;
+  export disabled" and nothing was exported. It now takes the schema of the SDK
+  that the program is built with. A consumer that moves to v1.48.0 needs this
+  version.
+
 ## v0.118.0 - 2026-12-21
 
 - Built with Go 1.27.5 and `golang.org/x/net` v0.64.0, which fix GO-2026-7037,

@@ -109,6 +109,16 @@ func TestServiceResource_CarriesSDKIdentityAndSchema(t *testing.T) {
 	if res.SchemaURL() == "" {
 		t.Error("schema URL is empty; the backend cannot version-resolve these attributes")
 	}
+
+	// The SDK's schema, whichever it is: naming another one fails the detection
+	// and switches the export off.
+	sdk, err := resource.New(context.Background(), resource.WithTelemetrySDK())
+	if err != nil {
+		t.Fatalf("sdk resource: %v", err)
+	}
+	if res.SchemaURL() != sdk.SchemaURL() {
+		t.Errorf("schema URL = %q, want the SDK's %q", res.SchemaURL(), sdk.SchemaURL())
+	}
 }
 
 func TestServiceResource_SetsNameAndVersion(t *testing.T) {

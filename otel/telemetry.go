@@ -75,9 +75,11 @@ func samplerFromEnv() trace.Sampler {
 // name and version override anything the environment sets for those two keys
 // while every other environment attribute survives.
 //
-// The semconv version must track the one WithTelemetrySDK emits. Merging two
-// resources that disagree on schema URL is an error, not a warning, and it
-// fails the whole detection rather than dropping one attribute.
+// The schema URL is the one the SDK's own detectors carry; none is named here.
+// Merging two resources that disagree on schema URL is an error that fails the
+// whole detection, and a consumer picks the SDK version, so a schema named here
+// would switch its export off with the next SDK that moves to another one. The
+// attributes set here have the same names in every schema since v1.27.
 func serviceResource(ctx context.Context, name, version string) (*resource.Resource, error) {
 	env := os.Getenv("LATERE_ENV")
 	if env == "" {
@@ -86,7 +88,6 @@ func serviceResource(ctx context.Context, name, version string) (*resource.Resou
 	return resource.New(ctx,
 		resource.WithFromEnv(),
 		resource.WithTelemetrySDK(),
-		resource.WithSchemaURL(semconv.SchemaURL),
 		resource.WithAttributes(
 			semconv.ServiceName(name),
 			semconv.ServiceVersion(version),
