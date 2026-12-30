@@ -10,6 +10,8 @@ under **Removed** or **Changed** with what to do about it.
 
 ## Unreleased
 
+## v0.119.0 - 2026-12-30
+
 ### Changed
 
 - **OpenTelemetry v1.48.0**, whose OTLP exporters are repaired: a malformed
