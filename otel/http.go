@@ -162,6 +162,16 @@ func Handler(h http.Handler, operation string, opts ...HandlerOption) http.Handl
 		served := r.WithContext(context.WithValue(r.Context(), routeKey{}, holder))
 		served.URL, served.RequestURI = arrived.URL, arrived.RequestURI
 
+		// net/http removes the temporary files of an upload through the form
+		// on the request it made, and parsing sets the form on the copy alone.
+		// Deferred, so that whoever recovers a panic in front of Handler finds
+		// the form as well.
+		defer func() {
+			if served.MultipartForm != nil {
+				arrived.MultipartForm = served.MultipartForm
+			}
+		}()
+
 		if span.SpanContext().IsValid() && cfg.surfaceAttr != nil {
 			if s := cfg.surfaceAttr(served); s != "" {
 				span.SetAttributes(attribute.String("cella.surface", s))

@@ -20,6 +20,14 @@ under **Removed** or **Changed** with what to do about it.
   whole request. A service that moves to otelhttp v0.73.0 needs this version.
 - **`otel.Transport` keeps the query of an opaque URL out of `url.full`.** It
   did so only for a query in `URL.RawQuery`.
+- **`net/http` removes the temporary files of an upload behind `otel.Handler`.**
+  A handler that parsed a multipart form too large for memory left its files in
+  the temporary folder, because `net/http` never saw the form. `Handler` now
+  hands the form back to it. Files that are already there are named
+  `multipart-*` and can be deleted while the service is stopped. In two cases
+  files still stay, because `net/http` of Go 1.27.5 itself does not remove them:
+  a request over HTTP/2, and a panic that nothing recovers. A handler that has
+  to cover these calls `r.MultipartForm.RemoveAll()` itself, deferred.
 
 ### Changed
 
