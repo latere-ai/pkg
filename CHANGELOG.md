@@ -10,6 +10,8 @@ under **Removed** or **Changed** with what to do about it.
 
 ## Unreleased
 
+## v0.120.0 - 2026-12-31
+
 ### Fixed
 
 - **`otel.Handler` keeps the query of a request out of its span with every
