@@ -10,6 +10,17 @@ under **Removed** or **Changed** with what to do about it.
 
 ## Unreleased
 
+### Fixed
+
+- **`otel.Handler` keeps the query of a request out of its span with every
+  version of otelhttp.** otelhttp v0.73.0 records it as `url.query`, so a token
+  or a sign-in code in a query reached whoever reads the traces. `Handler` now
+  gives otelhttp the request without its query. The handler, and the functions
+  passed to `WithSkip`, `WithRouteTemplate` and `WithSurfaceAttr`, still get the
+  whole request. A service that moves to otelhttp v0.73.0 needs this version.
+- **`otel.Transport` keeps the query of an opaque URL out of `url.full`.** It
+  did so only for a query in `URL.RawQuery`.
+
 ## v0.119.0 - 2026-12-30
 
 ### Changed

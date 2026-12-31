@@ -113,3 +113,66 @@ func TestTransportKeepsNoQueryOnTheSpan(t *testing.T) {
 		t.Fatalf("url.full %q, want %q", full, want)
 	}
 }
+
+// An opaque URL goes on the wire as it is written, with the query it holds,
+// and the span gets it without one.
+func TestTransportKeepsNoQueryOfAnOpaqueURL(t *testing.T) {
+	rec := installRecorder(t)
+	served := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { served = r.URL.RawQuery }))
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.URL.Opaque = "//" + req.URL.Host + "/a%2Fb?token=secret"
+	resp, err := HTTPClient().Do(req)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	if served != "token=secret" {
+		t.Errorf("the server got the query %q", served)
+	}
+	spans := rec.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("%d spans, want the one client span", len(spans))
+	}
+	full := ""
+	for _, kv := range spans[0].Attributes() {
+		if strings.Contains(kv.Value.String(), "secret") {
+			t.Errorf("%s carries the query: %q", kv.Key, kv.Value.String())
+		}
+		if kv.Key == "url.full" {
+			full = kv.Value.String()
+		}
+	}
+	if want := srv.URL + "/a%2Fb"; full != want {
+		t.Errorf("url.full %q, want %q", full, want)
+	}
+}
+
+func FuzzPathURL(f *testing.F) {
+	f.Add("http://user:pass@example.com/a%3Fb?token=x#part", "")
+	f.Add("http://example.com", "//example.com/a?token=x#part")
+	f.Add("mailto:a?subject=x", "")
+	f.Fuzz(func(t *testing.T, raw, opaque string) {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Skip()
+		}
+		if opaque != "" {
+			u.Opaque = opaque
+		}
+		before := *u
+		p := pathURL(u)
+		if s := p.String(); strings.ContainsAny(s, "?#") || p.User != nil {
+			t.Errorf("%q keeps a query, a fragment or user info", s)
+		}
+		if *u != before {
+			t.Error("the URL of the caller changed")
+		}
+	})
+}

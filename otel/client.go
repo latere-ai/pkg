@@ -5,6 +5,8 @@ package otel
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
@@ -36,11 +38,24 @@ type queryless struct{ base http.RoundTripper }
 
 func (q queryless) RoundTrip(r *http.Request) (*http.Response, error) {
 	if span := trace.SpanFromContext(r.Context()); span.IsRecording() && r.URL != nil {
-		u := *r.URL
-		u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
-		span.SetAttributes(semconv.URLFull(u.String()))
+		span.SetAttributes(semconv.URLFull(pathURL(r.URL).String()))
 	}
 	return q.base.RoundTrip(r)
+}
+
+// pathURL returns a copy of u that ends with its path: no query, no fragment
+// and no user info. An opaque URL, which a caller fills by hand to choose the
+// bytes of the request line, can hold a query of its own.
+func pathURL(u *url.URL) *url.URL {
+	if u == nil {
+		return nil
+	}
+	p := *u
+	p.User, p.RawQuery, p.ForceQuery, p.Fragment, p.RawFragment = nil, "", false, "", ""
+	if i := strings.IndexAny(p.Opaque, "?#"); i >= 0 {
+		p.Opaque = p.Opaque[:i]
+	}
+	return &p
 }
 
 // HTTPClient returns an *http.Client whose Transport is instrumented via

@@ -7,9 +7,11 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -114,13 +116,14 @@ func TestLogAttrs(t *testing.T) {
 
 // installRecorder swaps in a recording tracer provider for the duration of the
 // test. otelhttp pulls from the global, so this gives us real spans to inspect.
-func installRecorder(t *testing.T) *tracetest.SpanRecorder {
+// Every span is sampled unless opts bring another sampler.
+func installRecorder(t *testing.T, opts ...sdktrace.TracerProviderOption) *tracetest.SpanRecorder {
 	t.Helper()
 	rec := tracetest.NewSpanRecorder()
-	tp := sdktrace.NewTracerProvider(
+	tp := sdktrace.NewTracerProvider(append([]sdktrace.TracerProviderOption{
 		sdktrace.WithSpanProcessor(rec),
 		sdktrace.WithSampler(sdktrace.AlwaysSample()),
-	)
+	}, opts...)...)
 	prev := otelglobal.GetTracerProvider()
 	otelglobal.SetTracerProvider(tp)
 	t.Cleanup(func() {
@@ -162,41 +165,114 @@ func TestHandlerWithRouteAndSurface(t *testing.T) {
 	}
 }
 
-// A server span holds the request's path and none of its query, by any
-// attribute, its name or its events, as no client span does.
-func TestHandlerKeepsNoQueryOnTheSpan(t *testing.T) {
-	rec := installRecorder(t)
-	wrapped := Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}), "edge")
-	wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/items/abc?token=secret&cursor=c2", nil))
+// startAttributes samples every span and keeps the attributes it starts with,
+// which a sampler and a span processor see before anything can replace them.
+type startAttributes struct{ seen []attribute.KeyValue }
 
-	spans := rec.Ended()
-	if len(spans) != 1 {
-		t.Fatalf("got %d spans, want 1", len(spans))
+func (s *startAttributes) ShouldSample(p sdktrace.SamplingParameters) sdktrace.SamplingResult {
+	s.seen = append(s.seen, p.Attributes...)
+	return sdktrace.AlwaysSample().ShouldSample(p)
+}
+
+func (s *startAttributes) Description() string { return "startAttributes" }
+
+// A server span holds the request's path and none of its query, by any
+// attribute, its name or its events, as no client span does. That holds from
+// the moment the span starts.
+func TestHandlerKeepsNoQueryOnTheSpan(t *testing.T) {
+	for _, target := range []string{
+		"/x?token=secret&code=abc",
+		"http://example.com/x?token=secret&code=abc",
+		"/x?token=secret&code=abc?token=secret",
+		"/x?",
+		"/x",
+	} {
+		t.Run(target, func(t *testing.T) {
+			start := &startAttributes{}
+			rec := installRecorder(t, sdktrace.WithSampler(start))
+			serve(Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNoContent)
+			}), "edge"), http.MethodGet, target)
+
+			spans := rec.Ended()
+			if len(spans) != 1 {
+				t.Fatalf("got %d spans, want 1", len(spans))
+			}
+			span := spans[0]
+			attrs := slices.Concat(start.seen, span.Attributes())
+			for _, ev := range span.Events() {
+				attrs = append(attrs, attribute.String("event", ev.Name))
+				attrs = append(attrs, ev.Attributes...)
+			}
+			attrs = append(attrs, attribute.String("name", span.Name()))
+			paths := 0
+			for _, kv := range attrs {
+				v := kv.Value.String()
+				if kv.Key == "url.query" || strings.Contains(v, "secret") || strings.Contains(v, "abc") || strings.Contains(v, "?") {
+					t.Errorf("%s carries the query: %q", kv.Key, v)
+				}
+				if kv.Key == "url.path" && v == "/x" {
+					paths++
+				}
+			}
+			if paths != 2 {
+				t.Errorf("url.path = /x %d times, want it at the start and at the end", paths)
+			}
+		})
 	}
-	span := spans[0]
-	seen := []string{span.Name()}
-	path := ""
-	for _, kv := range span.Attributes() {
-		seen = append(seen, kv.Value.String())
-		if kv.Key == "url.path" {
-			path = kv.Value.AsString()
+}
+
+// The query is kept from the span alone: the handler and the functions of the
+// options get the request as it arrived, and the request of the caller stays
+// as it was.
+func TestHandlerServesTheRequestWithItsQuery(t *testing.T) {
+	installRecorder(t)
+	const target = "/x?token=secret&code=abc"
+	calls := map[string]int{}
+	see := func(who string, r *http.Request) {
+		calls[who]++
+		if r.URL.RawQuery != "token=secret&code=abc" || r.RequestURI != target {
+			t.Errorf("%s got query %q and request URI %q", who, r.URL.RawQuery, r.RequestURI)
 		}
 	}
-	for _, ev := range span.Events() {
-		seen = append(seen, ev.Name)
-		for _, kv := range ev.Attributes {
-			seen = append(seen, kv.Value.String())
-		}
+	skip := false
+	h := Handler(
+		http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { see("handler", r) }),
+		"edge",
+		WithSkip(func(r *http.Request) bool { see("skip", r); return skip }),
+		WithSurfaceAttr(func(r *http.Request) string { see("surface", r); return "" }),
+		WithRouteTemplate(func(r *http.Request) string { see("template", r); return "/x" }),
+	)
+
+	r := httptest.NewRequest(http.MethodGet, target, nil)
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	see("caller", r)
+	want := map[string]int{"skip": 1, "surface": 1, "template": 2, "handler": 1, "caller": 1}
+	if !maps.Equal(calls, want) {
+		t.Errorf("calls = %v, want %v", calls, want)
 	}
-	for _, v := range seen {
-		if strings.Contains(v, "secret") || strings.Contains(v, "cursor") {
-			t.Errorf("the span carries the query: %q", v)
-		}
+
+	skip = true
+	clear(calls)
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if want := map[string]int{"skip": 1, "handler": 1}; !maps.Equal(calls, want) {
+		t.Errorf("calls for a skipped request = %v, want %v", calls, want)
 	}
-	if path != "/v1/items/abc" {
-		t.Errorf("url.path = %q", path)
+}
+
+// A Handler inside another serves the request it was given, not the one that
+// reached the outer Handler.
+func TestNestedHandlerServesItsOwnRequest(t *testing.T) {
+	installRecorder(t)
+	got := ""
+	nested := Handler(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.URL.String() }), "inner")
+	serve(Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.Clone(r.Context())
+		r.URL = &url.URL{Path: "/rewritten"}
+		nested.ServeHTTP(w, r)
+	}), "outer"), http.MethodGet, "/x?token=secret")
+	if got != "/rewritten" {
+		t.Errorf("the nested handler got %q, want /rewritten", got)
 	}
 }
 

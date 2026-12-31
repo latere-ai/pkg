@@ -114,6 +114,12 @@ func WithMetricsHook(fn func(ctx context.Context, route, method, statusClass str
 // hook. Options add surface attribution, probe skipping, and a metrics
 // callback so products can share the boilerplate without giving up their own
 // metrics registry shape.
+//
+// A span holds the path of the request, never its query: a query can carry a
+// token, a sign-in code or a name a caller chose. The instrumentation gets a
+// request without one, so no version of otelhttp a service is built with can
+// record it. The handler and the functions of the options get the request
+// with its query.
 func Handler(h http.Handler, operation string, opts ...HandlerOption) http.Handler {
 	cfg := handlerConfig{}
 	for _, opt := range opts {
@@ -121,11 +127,6 @@ func Handler(h http.Handler, operation string, opts ...HandlerOption) http.Handl
 	}
 
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if cfg.skip != nil && cfg.skip(r) {
-			h.ServeHTTP(w, r)
-			return
-		}
-
 		traceID, _ := TraceIDs(r.Context())
 		if traceID != "" {
 			w.Header().Set(TraceHeaderName, traceID)
@@ -150,26 +151,31 @@ func Handler(h http.Handler, operation string, opts ...HandlerOption) http.Handl
 			panic(rec)
 		}()
 
+		// The handler gets its own copy of the request, carrying the holder
+		// SetRoute writes to and the URL the request arrived with. A ServeMux
+		// sets the pattern it matched on the request it was handed, so the
+		// copy keeps a mount's coarse pattern off r until the route is
+		// decided below. r stays without the query: otelhttp reads it again
+		// once the handler has returned.
+		holder := &routeHolder{}
+		arrived := arrivedRequest(r)
+		served := r.WithContext(context.WithValue(r.Context(), routeKey{}, holder))
+		served.URL, served.RequestURI = arrived.URL, arrived.RequestURI
+
 		if span.SpanContext().IsValid() && cfg.surfaceAttr != nil {
-			if s := cfg.surfaceAttr(r); s != "" {
+			if s := cfg.surfaceAttr(served); s != "" {
 				span.SetAttributes(attribute.String("cella.surface", s))
 			}
 		}
 
 		sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
 		start := time.Now()
-		// The handler gets its own copy of the request, carrying the holder
-		// SetRoute writes to. A ServeMux sets the pattern it matched on the
-		// request it was handed, so the copy keeps a mount's coarse pattern
-		// off r until the route is decided below.
-		holder := &routeHolder{}
-		served := r.WithContext(context.WithValue(r.Context(), routeKey{}, holder))
 		h.ServeHTTP(sw, served)
 
 		route := holder.get()
 		if route == "" {
 			if cfg.routeTemplate != nil {
-				route = routeFromPattern(cfg.routeTemplate(r))
+				route = routeFromPattern(cfg.routeTemplate(arrived))
 			} else {
 				route = routeFromPattern(served.Pattern)
 			}
@@ -189,27 +195,49 @@ func Handler(h http.Handler, operation string, opts ...HandlerOption) http.Handl
 		}
 	})
 
-	otelOpts := []otelhttp.Option{}
-	if cfg.skip != nil {
-		skip := cfg.skip
-		otelOpts = append(otelOpts, otelhttp.WithFilter(func(r *http.Request) bool { return !skip(r) }))
-	}
 	// otelhttp names the span when it starts and again once the handler has
 	// returned with r.Pattern set, which is when it carries the decided
 	// route. At the start the name comes from a ServeMux in front of Handler
 	// or from the template, whichever is known.
-	template := cfg.routeTemplate
-	otelOpts = append(otelOpts, otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
+	spanName := otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
 		route := routeFromPattern(r.Pattern)
-		if route == "" && template != nil {
-			route = routeFromPattern(template(r))
+		if route == "" && cfg.routeTemplate != nil {
+			route = routeFromPattern(cfg.routeTemplate(arrivedRequest(r)))
 		}
 		if route == "" {
 			return r.Method
 		}
 		return r.Method + " " + route
-	}))
-	return otelhttp.NewHandler(inner, operation, otelOpts...)
+	})
+	instrumented := otelhttp.NewHandler(inner, operation, spanName)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cfg.skip != nil && cfg.skip(r) {
+			h.ServeHTTP(w, r)
+			return
+		}
+		instrumented.ServeHTTP(w, withoutQuery(r))
+	})
+}
+
+type arrivedKey struct{}
+
+// withoutQuery returns the copy of r that otelhttp works on: its URL and its
+// RequestURI have no query, and its context leads back to r.
+func withoutQuery(r *http.Request) *http.Request {
+	bare := r.WithContext(context.WithValue(r.Context(), arrivedKey{}, r))
+	bare.URL = pathURL(r.URL)
+	bare.RequestURI, _, _ = strings.Cut(r.RequestURI, "?")
+	return bare
+}
+
+// arrivedRequest is the request withoutQuery made r from, as it reached
+// Handler, or r itself when it did not come through there.
+func arrivedRequest(r *http.Request) *http.Request {
+	if arrived, ok := r.Context().Value(arrivedKey{}).(*http.Request); ok {
+		return arrived
+	}
+	return r
 }
 
 // TraceIDs extracts the trace ID and span ID from the context.
