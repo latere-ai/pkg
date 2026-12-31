@@ -84,9 +84,10 @@ With export on, the metrics include the Go runtime's, with no code in the servic
 `Handler` names each request by its route, so span names and metric labels
 stay bounded: one series for `/v1/items/{id}`, not one per item. The route is
 decided once, after the handler returns, and goes to `http.route` on the span
-and on the request metrics (`http.server.request.duration` and the request
-and response body size histograms), to the span name (`GET /v1/items/{id}`),
-and to the `WithMetricsHook` callback. The first of these that applies:
+and on the request metrics (`http.server.request.duration`, and the body size
+histograms of a service that turns them on), to the span name
+(`GET /v1/items/{id}`), and to the `WithMetricsHook` callback. The first of
+these that applies:
 
 1. A route the handler recorded with `SetRoute(ctx, route)`.
 2. The `WithRouteTemplate(fn)` result, when the option is set.
@@ -166,6 +167,7 @@ nothing, and a service still decides from the token it verified.
 | `LATERE_ENV` | Deployment environment (`deployment.environment.name` resource attribute; defaults to `production`) |
 | `POD_NAME` | Replica label (set from `metadata.name` in k8s) |
 | `OTEL_SDK_DISABLED` | `true` turns every signal off even when an endpoint is set. Local logging keeps working. |
+| `OTEL_GO_X_HTTP_METRICS_OPTIN` | HTTP metrics that are off by default, separated by commas: `http.server.request.body.size`, `http.server.response.body.size`, `http.client.request.body.size`, `http.client.active_requests`. |
 | `OTEL_RESOURCE_ATTRIBUTES` | Extra resource attributes, `k=v,k=v`. Cannot override `service.name` or `service.version`, which come from `Config`. |
 | `LATERE_TELEMETRY_PROXY_BYTES_PER_SEC` | Byte budget for the browser relay (default `65536`). `0` disables it. See below. |
 

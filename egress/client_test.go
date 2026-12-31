@@ -9,10 +9,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // jsonUnmarshal is encoding/json.Unmarshal, named so the fuzz target reads
@@ -109,12 +112,24 @@ func TestClient_BadURLIsError(t *testing.T) {
 // ingest client must carry the otel transport so pushes from a request-scoped
 // ctx continue the caller's trace.
 func TestNewClient_InstrumentedTransport(t *testing.T) {
-	c := NewClient("http://egress.internal:9443")
-	if c == nil {
-		t.Fatal("NewClient returned nil for a non-empty base URL")
+	prev := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() { otel.SetTextMapPropagator(prev) })
+	got := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("traceparent")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+
+	span := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{1}, TraceFlags: trace.FlagsSampled})
+	ctx := trace.ContextWithSpanContext(t.Context(), span)
+	c := NewClient(srv.URL)
+	if err := c.PurgeMap(ctx, "p"); err != nil {
+		t.Fatalf("PurgeMap: %v", err)
 	}
-	if _, ok := c.http.Transport.(*otelhttp.Transport); !ok {
-		t.Fatalf("ingest client transport = %T, want *otelhttp.Transport", c.http.Transport)
+	if want := span.TraceID().String(); !strings.Contains(got, want) {
+		t.Errorf("traceparent = %q, want the caller's trace %s", got, want)
 	}
 }
 

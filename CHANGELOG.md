@@ -21,6 +21,23 @@ under **Removed** or **Changed** with what to do about it.
 - **`otel.Transport` keeps the query of an opaque URL out of `url.full`.** It
   did so only for a query in `URL.RawQuery`.
 
+### Changed
+
+- **otelhttp v0.73.0**, which changes what HTTP telemetry looks like. Adjust
+  the dashboards and alerts that read these:
+  - The body size histograms `http.server.request.body.size`,
+    `http.server.response.body.size` and `http.client.request.body.size` are
+    off. Name the ones to keep, separated by commas, in
+    `OTEL_GO_X_HTTP_METRICS_OPTIN`.
+  - The metrics of a server have no `server.address` and no `server.port`,
+    because a client chooses the `Host` header they came from. Its spans keep
+    both.
+  - The metrics of a client have no `url.scheme`, name the port also when it is
+    the default one, and carry `error.type` for a status from 400 up.
+  - A client span is named `GET`, where it was named `HTTP GET`.
+  - The type `otelhttp.Transport` is gone. A test that looked for it can look
+    for the `traceparent` header of a request.
+
 ## v0.119.0 - 2026-12-30
 
 ### Changed
